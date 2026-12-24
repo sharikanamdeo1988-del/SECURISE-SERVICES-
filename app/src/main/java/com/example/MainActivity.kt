@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -149,16 +150,28 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ShiftGuardRoot() {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-    var offlineMode by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.applicationContext.getSharedPreferences("shiftguard_prefs", Context.MODE_PRIVATE)
+    }
+    var currentUser by remember { mutableStateOf(runCatching { Firebase.auth.currentUser }.getOrNull()) }
+    var offlineMode by remember { mutableStateOf(prefs.getBoolean("offline_mode_enabled", false)) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
-            if (auth.currentUser != null) offlineMode = false
+            if (auth.currentUser != null) {
+                offlineMode = false
+                prefs.edit().putBoolean("offline_mode_enabled", false).apply()
+            }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        val registered = runCatching {
+            Firebase.auth.addAuthStateListener(listener)
+            true
+        }.getOrDefault(false)
+        onDispose {
+            if (registered) runCatching { Firebase.auth.removeAuthStateListener(listener) }
+        }
     }
 
     val user = currentUser
@@ -179,7 +192,10 @@ private fun ShiftGuardRoot() {
                     sessionKey = "offline_local",
                     useCloud = false,
                     userDisplayName = "Device Admin (Offline)",
-                    onExitOffline = { offlineMode = false }
+                    onExitOffline = {
+                        offlineMode = false
+                        prefs.edit().putBoolean("offline_mode_enabled", false).apply()
+                    }
                 )
             }
         }
@@ -187,9 +203,13 @@ private fun ShiftGuardRoot() {
             AuthScreen(
                 onAuthSuccess = {
                     offlineMode = false
-                    currentUser = Firebase.auth.currentUser
+                    prefs.edit().putBoolean("offline_mode_enabled", false).apply()
+                    currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
                 },
-                onContinueOffline = { offlineMode = true }
+                onContinueOffline = {
+                    offlineMode = true
+                    prefs.edit().putBoolean("offline_mode_enabled", true).apply()
+                }
             )
         }
     }

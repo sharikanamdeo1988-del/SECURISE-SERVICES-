@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
+import com.example.auth.isPlaceholderWebClientId
 import com.example.auth.onGoogleSignInClicked
 import com.example.ui.components.BrandLogoBadge
 import com.example.ui.theme.BorderHairline
@@ -80,12 +81,7 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    val isPlaceholderConfig = remember(context) {
-        runCatching {
-            context.getString(R.string.default_web_client_id).startsWith("000000000000-placeholder")
-        }.getOrDefault(false)
-    }
+    val isPlaceholderConfig = remember(context) { isPlaceholderWebClientId(context) }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -102,6 +98,25 @@ fun AuthScreen(
         }
     }
 
+    val startGoogleSignIn: () -> Unit = {
+        isLoading = true
+        errorMessage = null
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                isLoading = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg
+            },
+            scope = scope,
+            onAuthCancelled = { isLoading = false }
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -114,32 +129,32 @@ fun AuthScreen(
                 .fillMaxWidth()
                 .widthIn(max = 480.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Brand Hero Banner
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .background(Brush.linearGradient(listOf(SlateNavy900, SlateNavy800, SapphirePrimary)))
-                    .padding(horizontal = 20.dp, vertical = 18.dp)
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     BrandLogoBadge(
-                        modifier = Modifier.size(width = 86.dp, height = 74.dp),
-                        cornerRadius = 14.dp,
-                        innerPadding = 4.dp,
+                        modifier = Modifier.size(width = 80.dp, height = 68.dp),
+                        cornerRadius = 12.dp,
+                        innerPadding = 3.dp,
                         borderColor = Color.White.copy(alpha = 0.5f)
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
                             stringResource(R.string.app_name),
@@ -180,7 +195,7 @@ fun AuthScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -190,7 +205,11 @@ fun AuthScreen(
                         color = SlateNavy900
                     )
                     Text(
-                        stringResource(R.string.auth_subtitle),
+                        if (isPlaceholderConfig) {
+                            "This APK build runs in instant on-device mode without Google Cloud setup. Enter below to use all ERP modules, reports, and ID cards."
+                        } else {
+                            stringResource(R.string.auth_subtitle)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateMuted,
                         textAlign = TextAlign.Center
@@ -198,16 +217,33 @@ fun AuthScreen(
 
                     if (!errorMessage.isNullOrBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = CrimsonSoft,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CrimsonAlert,
-                                modifier = Modifier.padding(10.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    errorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CrimsonAlert
+                                )
+                                Button(
+                                    onClick = onContinueOffline,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = SlateNavy900),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("error_continue_offline_button")
+                                ) {
+                                    Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Open App Offline (This Device)")
+                                }
+                            }
                         }
                     } else if (isPlaceholderConfig) {
                         Surface(
@@ -216,7 +252,7 @@ fun AuthScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                "This APK was built without Google Cloud credentials. Tap Continue Offline to use all ERP features on this device immediately.",
+                                "Google Cloud Sync isn't configured in this APK build. Tap below to enter immediately and save data on this device.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SapphirePrimary,
                                 modifier = Modifier.padding(10.dp)
@@ -224,67 +260,80 @@ fun AuthScreen(
                         }
                     }
 
-                    Button(
-                        onClick = {
-                            isLoading = true
-                            errorMessage = null
-                            onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                onAuthSuccess = {
-                                    isLoading = false
-                                    onAuthSuccess()
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                scope = scope,
-                                onAuthCancelled = { isLoading = false }
-                            )
-                        },
-                        enabled = !isLoading,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("google_sign_in_button")
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = Color.White,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text("Signing in...")
-                        } else {
+                    if (isPlaceholderConfig) {
+                        // Promote Offline Device Mode as the primary working entry button
+                        Button(
+                            onClick = onContinueOffline,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("continue_offline_button")
+                        ) {
+                            Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                stringResource(R.string.auth_sign_in_google),
+                                "Enter App (This Device)",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                             )
                         }
-                    }
+                        OutlinedButton(
+                            onClick = startGoogleSignIn,
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("google_sign_in_button")
+                        ) {
+                            Text(
+                                stringResource(R.string.auth_sign_in_google),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = startGoogleSignIn,
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("google_sign_in_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("Signing in...")
+                            } else {
+                                Text(
+                                    stringResource(R.string.auth_sign_in_google),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
 
-                    OutlinedButton(
-                        onClick = onContinueOffline,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("continue_offline_button")
-                    ) {
-                        Icon(
-                            Icons.Outlined.PhoneAndroid,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "Continue Offline (This Device)",
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        OutlinedButton(
+                            onClick = onContinueOffline,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("continue_offline_button")
+                        ) {
+                            Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Continue Offline (This Device)",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
 
                     Text(
@@ -308,7 +357,7 @@ private fun FeatureBadge(icon: ImageVector, label: String, modifier: Modifier = 
         border = BorderStroke(1.dp, BorderHairline)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {

@@ -9,6 +9,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -32,6 +34,11 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+fun isPlaceholderWebClientId(context: Context): Boolean = runCatching {
+    val id = context.getString(R.string.default_web_client_id)
+    id.isBlank() || id.startsWith("000000000000-placeholder")
+}.getOrDefault(true)
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -39,7 +46,8 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
+    val existingUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+    if (existingUser != null) {
         onAuthSuccess()
         return
     }
@@ -47,13 +55,8 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onUnauthenticated()
-        return
-    }
-    if (clientId.startsWith("000000000000-placeholder")) {
+    val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
+    if (clientId.isNullOrBlank() || clientId.startsWith("000000000000-placeholder")) {
         onUnauthenticated()
         return
     }
@@ -96,17 +99,12 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Google Sign-In without an active screen.")
+        onAuthError("Unable to launch Google Sign-In without an active screen. Use Continue Offline below.")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration is missing.")
-        return
-    }
-    if (clientId.startsWith("000000000000-placeholder")) {
-        onAuthError("Google Sign-In is not configured in this APK build. Use Offline Device Mode below, or add GOOGLE_SERVICES_JSON and DEBUG_KEYSTORE_BASE64 secrets in GitHub Actions to enable Google Cloud Sync.")
+    val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
+    if (clientId.isNullOrBlank() || clientId.startsWith("000000000000-placeholder")) {
+        onAuthError("Google Cloud Sign-In is not configured in this APK build. Tap Continue Offline below to use the full app on this device.")
         return
     }
 
@@ -123,17 +121,79 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected sign-in credential received.")
+                onAuthError("Unexpected Google credential received. You can continue offline on this device.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: NoCredentialException) {
+            Log.w(AUTH_TAG, "Primary Google Sign-In returned NoCredentialException, retrying with Google ID option", e)
+            tryGoogleIdFallback(activity, credentialManager, clientId, onAuthSuccess, onAuthError, onAuthCancelled)
+        } catch (e: GetCredentialUnsupportedException) {
+            Log.e(AUTH_TAG, "Credential Manager unsupported", e)
+            onAuthError("Google Sign-In is unavailable on this device (Credential Manager unsupported). Tap Continue Offline below to use the app.")
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign-in failed. Please try again.")
+            onAuthError(friendlyAuthError(e))
         }
+    }
+}
+
+private suspend fun tryGoogleIdFallback(
+    activity: Activity,
+    credentialManager: CredentialManager,
+    clientId: String,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit
+) {
+    val fallbackOption = GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(false)
+        .setServerClientId(clientId)
+        .setAutoSelectEnabled(false)
+        .build()
+    val fallbackRequest = GetCredentialRequest.Builder()
+        .addCredentialOption(fallbackOption)
+        .build()
+    try {
+        val credential = credentialManager.getCredential(activity, fallbackRequest).credential
+        if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+            Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
+            onAuthSuccess()
+        } else {
+            onAuthError("Unexpected Google credential received. Tap Continue Offline below to enter the app.")
+        }
+    } catch (e: GetCredentialCancellationException) {
+        Log.w(AUTH_TAG, "Google ID fallback cancelled or dismissed: ${e.message}", e)
+        onAuthCancelled()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: NoCredentialException) {
+        Log.w(AUTH_TAG, "No Google account available for sign-in", e)
+        onAuthError("No Google account is signed in or available on this device. Add a Google account in device Settings, or tap Continue Offline below.")
+    } catch (e: Exception) {
+        Log.e(AUTH_TAG, "Google ID fallback failed", e)
+        onAuthError(friendlyAuthError(e))
+    }
+}
+
+private fun friendlyAuthError(e: Exception): String {
+    val raw = e.localizedMessage ?: e.message ?: ""
+    val lower = raw.lowercase()
+    return when {
+        "28444" in lower || "developer console" in lower || "developer_error" in lower || "[10]" in lower ->
+            "Google Sign-In signing key (SHA-1) does not match this APK build. Tap Continue Offline below to use all ERP features on this device immediately."
+        "12500" in lower || "reauth" in lower || "[16]" in lower ->
+            "Google Play Services could not complete sign-in. Verify your Google account & internet, or tap Continue Offline below."
+        "network" in lower || "timeout" in lower || "unable to resolve host" in lower ->
+            "Network error while signing in. Check your internet connection or tap Continue Offline below."
+        raw.isNotBlank() ->
+            "$raw\nYou can also tap Continue Offline below to enter the app on this device."
+        else ->
+            "Sign-in failed. Please try again or tap Continue Offline below."
     }
 }
 
@@ -149,7 +209,7 @@ fun performSignOut(
             } catch (e: Exception) {
                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }
