@@ -1,13 +1,17 @@
 package com.example.util
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.data.AttendanceLog
 import com.example.data.GatePass
 import com.example.data.OnboardingRecord
@@ -21,6 +25,8 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 data class ReportTable(
     val title: String,
@@ -230,10 +236,12 @@ object ReportExporter {
             strokeWidth = 1f
         }
 
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val logoBmp = loadLogoBitmap(context)
+
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textSize = 18f; isFakeBoldText = true
         }
-        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#CBD5E1"); textSize = 9.5f
         }
         val thPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -280,9 +288,15 @@ object ReportExporter {
             val page = doc.startPage(pageInfo)
             val canvas: Canvas = page.canvas
 
-            canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 66f, headerBg)
-            canvas.drawText(table.title, MARGIN, 32f, titlePaint)
-            canvas.drawText(table.subtitle, MARGIN, 50f, subPaint)
+            canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 68f, headerBg)
+            val logoBox = RectF(PAGE_WIDTH - MARGIN - 68f, 7f, PAGE_WIDTH - MARGIN, 61f)
+            drawLogoBadge(canvas, logoBmp, logoBox)
+
+            val maxHeaderTextW = contentWidth - 82f
+            val clippedTitle = TextUtils.ellipsize(table.title, titlePaint, maxHeaderTextW, TextUtils.TruncateAt.END).toString()
+            val clippedSub = TextUtils.ellipsize(table.subtitle, subPaint, maxHeaderTextW, TextUtils.TruncateAt.END).toString()
+            canvas.drawText(clippedTitle, MARGIN, 32f, titlePaint)
+            canvas.drawText(clippedSub, MARGIN, 51f, subPaint)
 
             var y = 84f
             if (pageIndex == 0 && table.kpis.isNotEmpty()) {
@@ -344,53 +358,258 @@ object ReportExporter {
     }
 
     /**
-     * Generates a genuine Excel SpreadsheetML (.xls) file that opens cleanly in Microsoft Excel,
-     * WPS Office, and Google Sheets with bold headers, title banner, and escaped cells.
+     * Generates a genuine OOXML Excel workbook (.xlsx) that embeds the official logo PNG
+     * (xl/media/logo.png) and opens cleanly in Microsoft Excel, WPS Office, and Google Sheets.
      */
     fun exportAndShareExcel(context: Context, table: ReportTable): Result<File> = runCatching {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val file = File(dir, "${table.fileSlug}_${fileStamp()}.xls")
+        val file = File(dir, "${table.fileSlug}_${fileStamp()}.xlsx")
 
-        val sb = StringBuilder()
-        sb.append("""<?xml version="1.0"?>""").append('\n')
-        sb.append("""<?mso-application progid="Excel.Sheet"?>""").append('\n')
-        sb.append(
-            """<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
- xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
- <Styles>
-  <Style ss:ID="Title"><Font ss:Bold="1" ss:Size="14" ss:Color="#0F172A"/></Style>
-  <Style ss:ID="Header"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F172A" ss:Pattern="Solid"/></Style>
-  <Style ss:ID="Body"><Font ss:Size="10"/></Style>
- </Styles>
- <Worksheet ss:Name="${xmlEscape(table.title.take(28))}">
-  <Table>"""
-        ).append('\n')
+        val logoBytes = context.resources.openRawResource(R.drawable.securise_logo).use { it.readBytes() }
+        val sheetName = xmlEscape(table.title.replace(Regex("[\\\\/*?:\\[\\]]"), " ").trim().take(28).ifBlank { "Report" })
 
-        sb.append("""   <Row><Cell ss:StyleID="Title"><Data ss:Type="String">${xmlEscape(table.title)}</Data></Cell></Row>""").append('\n')
-        sb.append("""   <Row><Cell ss:StyleID="Body"><Data ss:Type="String">${xmlEscape(table.subtitle)}</Data></Cell></Row>""").append('\n')
-        sb.append("   <Row/>\n")
+        val colCount = maxOf(table.headers.size, 2)
+        val lastCol = colLetter(colCount - 1)
+        val kpiText = table.kpis.joinToString("   |   ") { "${it.first}: ${it.second}" }
 
-        sb.append("   <Row>")
-        table.headers.forEach { h ->
-            sb.append("""<Cell ss:StyleID="Header"><Data ss:Type="String">${xmlEscape(h)}</Data></Cell>""")
-        }
-        sb.append("</Row>\n")
+        val contentTypesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>
+</Types>"""
 
-        table.rows.forEach { row ->
-            sb.append("   <Row>")
-            row.forEach { cell ->
-                sb.append("""<Cell ss:StyleID="Body"><Data ss:Type="String">${xmlEscape(cell)}</Data></Cell>""")
+        val rootRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"""
+
+        val workbookXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="$sheetName" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>"""
+
+        val workbookRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>"""
+
+        val stylesXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="5">
+    <font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+    <font><b/><sz val="14"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
+    <font><sz val="9.5"/><color rgb="FF475569"/><name val="Calibri"/></font>
+    <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+    <font><b/><sz val="9.5"/><color rgb="FF1D4ED8"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="4">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0F172A"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="7">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>
+  </cellXfs>
+  <cellStyles count="1">
+    <cellStyle name="Normal" xfId="0" builtinId="0"/>
+  </cellStyles>
+</styleSheet>"""
+
+        val sheetXml = StringBuilder().apply {
+            append("""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""").append('\n')
+            append(
+                """<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+ xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"""
+            ).append('\n')
+            append("""  <sheetViews><sheetView workbookViewId="0"/></sheetViews>""").append('\n')
+            append("""  <sheetFormatPr defaultRowHeight="18"/>""").append('\n')
+            append("  <cols>\n")
+            for (c in 0 until colCount) {
+                val baseW = (table.columnWeights.getOrElse(c) { 1.2f } * 13f).coerceAtLeast(13f)
+                val colW = if (c == 0) maxOf(baseW, 16f) else baseW
+                append("""    <col min="${c + 1}" max="${c + 1}" width="${String.format(Locale.US, "%.1f", colW)}" customWidth="1"/>""").append('\n')
             }
-            sb.append("</Row>\n")
+            append("  </cols>\n")
+            append("  <sheetData>\n")
+
+            // Rows 1-3 reserve height for the embedded logo in column A, title/subtitle/KPIs start at column B
+            append("""    <row r="1" ht="24" customHeight="1">${inlineCell("B1", table.title, 1)}</row>""").append('\n')
+            append("""    <row r="2" ht="20" customHeight="1">${inlineCell("B2", table.subtitle, 2)}</row>""").append('\n')
+            append("""    <row r="3" ht="20" customHeight="1">${inlineCell("B3", kpiText, 6)}</row>""").append('\n')
+            append("""    <row r="4" ht="10" customHeight="1"/>""").append('\n')
+
+            // Row 5: Styled header row
+            append("""    <row r="5" ht="24" customHeight="1">""")
+            table.headers.forEachIndexed { colIdx, h ->
+                append(inlineCell("${colLetter(colIdx)}5", h, 3))
+            }
+            append("</row>\n")
+
+            // Row 6+: Data rows with zebra striping
+            table.rows.forEachIndexed { rowIdx, row ->
+                val excelRow = 6 + rowIdx
+                val styleId = if (rowIdx % 2 == 1) 5 else 4
+                append("""    <row r="$excelRow" ht="20" customHeight="1">""")
+                row.forEachIndexed { colIdx, cellVal ->
+                    append(inlineCell("${colLetter(colIdx)}$excelRow", cellVal, styleId))
+                }
+                append("</row>\n")
+            }
+
+            append("  </sheetData>\n")
+            if (colCount > 2) {
+                append("""  <mergeCells count="3">""").append('\n')
+                append("""    <mergeCell ref="B1:${lastCol}1"/>""").append('\n')
+                append("""    <mergeCell ref="B2:${lastCol}2"/>""").append('\n')
+                append("""    <mergeCell ref="B3:${lastCol}3"/>""").append('\n')
+                append("  </mergeCells>\n")
+            }
+            append("""  <pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>""").append('\n')
+            append("""  <drawing r:id="rId1"/>""").append('\n')
+            append("</worksheet>")
+        }.toString()
+
+        val sheetRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
+</Relationships>"""
+
+        val drawingXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <xdr:oneCellAnchor>
+    <xdr:from>
+      <xdr:col>0</xdr:col>
+      <xdr:colOff>47625</xdr:colOff>
+      <xdr:row>0</xdr:row>
+      <xdr:rowOff>47625</xdr:rowOff>
+    </xdr:from>
+    <xdr:ext cx="762000" cy="661360"/>
+    <xdr:pic>
+      <xdr:nvPicPr>
+        <xdr:cNvPr id="1" name="CompanyLogo"/>
+        <xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr>
+      </xdr:nvPicPr>
+      <xdr:blipFill>
+        <a:blip r:embed="rId1"/>
+        <a:stretch><a:fillRect/></a:stretch>
+      </xdr:blipFill>
+      <xdr:spPr>
+        <a:xfrm>
+          <a:off x="0" y="0"/>
+          <a:ext cx="762000" cy="661360"/>
+        </a:xfrm>
+        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+      </xdr:spPr>
+    </xdr:pic>
+    <xdr:clientData/>
+  </xdr:oneCellAnchor>
+</xdr:wsDr>"""
+
+        val drawingRelsXml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo.png"/>
+</Relationships>"""
+
+        ZipOutputStream(FileOutputStream(file)).use { zip ->
+            fun putText(entryName: String, content: String) {
+                zip.putNextEntry(ZipEntry(entryName))
+                zip.write(content.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            putText("[Content_Types].xml", contentTypesXml)
+            putText("_rels/.rels", rootRelsXml)
+            putText("xl/workbook.xml", workbookXml)
+            putText("xl/_rels/workbook.xml.rels", workbookRelsXml)
+            putText("xl/styles.xml", stylesXml)
+            putText("xl/worksheets/sheet1.xml", sheetXml)
+            putText("xl/worksheets/_rels/sheet1.xml.rels", sheetRelsXml)
+            putText("xl/drawings/drawing1.xml", drawingXml)
+            putText("xl/drawings/_rels/drawing1.xml.rels", drawingRelsXml)
+            zip.putNextEntry(ZipEntry("xl/media/logo.png"))
+            zip.write(logoBytes)
+            zip.closeEntry()
         }
 
-        sb.append("  </Table>\n </Worksheet>\n</Workbook>")
-
-        file.writeText(sb.toString(), Charsets.UTF_8)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        ExternalActions.shareFile(context, uri, "application/vnd.ms-excel", "Share ${table.title} (Excel)")
+        ExternalActions.shareFile(
+            context,
+            uri,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Share ${table.title} (Excel)"
+        )
         file
     }
+
+    private fun inlineCell(ref: String, text: String, styleId: Int): String =
+        """<c r="$ref" s="$styleId" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(text)}</t></is></c>"""
+
+    private fun colLetter(index: Int): String {
+        var i = index
+        val sb = StringBuilder()
+        while (i >= 0) {
+            sb.insert(0, ('A' + (i % 26)))
+            i = (i / 26) - 1
+        }
+        return sb.toString()
+    }
+
+    private fun drawLogoBadge(canvas: Canvas, logoBmp: Bitmap?, box: RectF) {
+        if (logoBmp == null) return
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        canvas.drawRoundRect(box, 6f, 6f, bg)
+        val pad = 4f
+        val availW = (box.width() - pad * 2).coerceAtLeast(1f)
+        val availH = (box.height() - pad * 2).coerceAtLeast(1f)
+        val ratio = logoBmp.width.toFloat() / logoBmp.height.toFloat().coerceAtLeast(1f)
+        val drawW: Float
+        val drawH: Float
+        if (availW / availH > ratio) {
+            drawH = availH
+            drawW = availH * ratio
+        } else {
+            drawW = availW
+            drawH = availW / ratio
+        }
+        val left = box.centerX() - drawW / 2f
+        val top = box.centerY() - drawH / 2f
+        canvas.drawBitmap(logoBmp, null, RectF(left, top, left + drawW, top + drawH), Paint(Paint.FILTER_BITMAP_FLAG))
+    }
+
+    private fun loadLogoBitmap(context: Context): Bitmap? = runCatching {
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        BitmapFactory.decodeResource(context.resources, R.drawable.securise_logo, opts)
+    }.getOrNull()
 
     private fun xmlEscape(s: String): String = s
         .replace("&", "&amp;")

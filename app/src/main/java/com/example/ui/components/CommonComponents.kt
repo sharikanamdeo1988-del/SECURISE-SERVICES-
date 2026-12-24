@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -34,9 +36,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.ui.theme.BorderHairline
 import com.example.ui.theme.MonoMetricStyle
 import com.example.ui.theme.SlateMuted
@@ -251,5 +258,30 @@ fun <T> PickerDropdownField(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun BrandLogoBadge(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 10.dp,
+    innerPadding: Dp = 4.dp,
+    borderColor: Color = BorderHairline
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(cornerRadius),
+        color = Color.White,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = 0.dp
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.securise_logo),
+            contentDescription = stringResource(R.string.cd_brand_mark),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        )
     }
 }

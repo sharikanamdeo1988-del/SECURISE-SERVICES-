@@ -58,6 +58,7 @@ import com.example.data.PanicAlert
 import com.example.data.PatrolLog
 import com.example.data.TankerLog
 import com.example.data.todayDateKey
+import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.ErpCard
 import com.example.ui.components.KpiTile
 import com.example.ui.components.SectionHeader
@@ -151,12 +152,29 @@ fun HomeDashboardScreen(
                             }
                         }
                     }
-                    Text(orgName, style = MaterialTheme.typography.headlineSmall, color = Color.White)
-                    Text(
-                        "${activeRole.assignedBranchName.ifBlank { "All Branches" }} · ${activeRole.permission.label}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        BrandLogoBadge(
+                            modifier = Modifier.size(width = 68.dp, height = 58.dp),
+                            cornerRadius = 12.dp,
+                            innerPadding = 3.dp,
+                            borderColor = Color.White.copy(alpha = 0.5f)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(orgName, style = MaterialTheme.typography.headlineSmall, color = Color.White)
+                            Text(
+                                "${activeRole.assignedBranchName.ifBlank { "All Branches" }} · ${activeRole.permission.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
                     if (panicAlerts.isNotEmpty()) {
                         val latest = panicAlerts.first()
                         Surface(

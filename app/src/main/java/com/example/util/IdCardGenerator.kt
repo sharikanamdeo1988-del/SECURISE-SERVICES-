@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.data.OnboardingRecord
 import java.io.File
 import java.io.FileOutputStream
@@ -30,14 +31,16 @@ object IdCardGenerator {
         val h = 380
         val doc = PdfDocument()
 
+        val logoBmp = loadLogoBitmap(context)
+
         // Page 1: Front of ID Card
         val frontPage = doc.startPage(PdfDocument.PageInfo.Builder(w, h, 1).create())
-        drawFront(frontPage.canvas, w.toFloat(), h.toFloat(), orgName, emergencyPhone, record)
+        drawFront(frontPage.canvas, w.toFloat(), h.toFloat(), orgName, emergencyPhone, record, logoBmp)
         doc.finishPage(frontPage)
 
         // Page 2: Back of ID Card with Terms & Field Officer Signature
         val backPage = doc.startPage(PdfDocument.PageInfo.Builder(w, h, 2).create())
-        drawBack(backPage.canvas, w.toFloat(), h.toFloat(), orgName, emergencyPhone, record)
+        drawBack(backPage.canvas, w.toFloat(), h.toFloat(), orgName, emergencyPhone, record, logoBmp)
         doc.finishPage(backPage)
 
         FileOutputStream(file).use { doc.writeTo(it) }
@@ -54,13 +57,16 @@ object IdCardGenerator {
         h: Float,
         orgName: String,
         emergencyPhone: String,
-        r: OnboardingRecord
+        r: OnboardingRecord,
+        logoBmp: Bitmap?
     ) {
         c.drawColor(Color.WHITE)
         val headerPaint = Paint().apply { color = Color.parseColor("#0F172A") }
         val accentPaint = Paint().apply { color = Color.parseColor("#1D4ED8") }
         c.drawRect(0f, 0f, w, 92f, headerPaint)
         c.drawRect(0f, 92f, w, 100f, accentPaint)
+
+        drawLogoBadge(c, logoBmp, RectF(w - 110f, 12f, w - 24f, 82f))
 
         val orgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textSize = 24f; isFakeBoldText = true
@@ -147,11 +153,13 @@ object IdCardGenerator {
         h: Float,
         orgName: String,
         emergencyPhone: String,
-        r: OnboardingRecord
+        r: OnboardingRecord,
+        logoBmp: Bitmap?
     ) {
         c.drawColor(Color.WHITE)
         val headerPaint = Paint().apply { color = Color.parseColor("#1E293B") }
         c.drawRect(0f, 0f, w, 56f, headerPaint)
+        drawLogoBadge(c, logoBmp, RectF(w - 76f, 6f, w - 24f, 50f))
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textSize = 16f; isFakeBoldText = true
         }
@@ -202,6 +210,33 @@ object IdCardGenerator {
         c.drawText("Employee Signature", 28f, 362f, capPaint)
         c.drawText("Authorized Field Officer (${r.approvedBy.ifBlank { "Admin" }})", w - 228f, 362f, capPaint)
     }
+
+    private fun drawLogoBadge(c: Canvas, logoBmp: Bitmap?, box: RectF) {
+        if (logoBmp == null) return
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        c.drawRoundRect(box, 6f, 6f, bg)
+        val pad = 4f
+        val availW = (box.width() - pad * 2).coerceAtLeast(1f)
+        val availH = (box.height() - pad * 2).coerceAtLeast(1f)
+        val ratio = logoBmp.width.toFloat() / logoBmp.height.toFloat().coerceAtLeast(1f)
+        val drawW: Float
+        val drawH: Float
+        if (availW / availH > ratio) {
+            drawH = availH
+            drawW = availH * ratio
+        } else {
+            drawW = availW
+            drawH = availW / ratio
+        }
+        val left = box.centerX() - drawW / 2f
+        val top = box.centerY() - drawH / 2f
+        c.drawBitmap(logoBmp, null, RectF(left, top, left + drawW, top + drawH), Paint(Paint.FILTER_BITMAP_FLAG))
+    }
+
+    private fun loadLogoBitmap(context: Context): Bitmap? = runCatching {
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        BitmapFactory.decodeResource(context.resources, R.drawable.securise_logo, opts)
+    }.getOrNull()
 
     private fun loadBitmap(path: String): Bitmap? {
         if (path.isBlank()) return null

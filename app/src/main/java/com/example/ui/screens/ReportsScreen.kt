@@ -36,6 +36,7 @@ import com.example.data.OnboardingRecord
 import com.example.data.PatrolLog
 import com.example.data.TankerLog
 import com.example.data.WaterMotorLog
+import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.ErpCard
 import com.example.ui.components.ReportActionButtons
 import com.example.ui.components.SectionHeader
@@ -122,10 +123,31 @@ fun ReportsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            SectionHeader(
-                title = "Reports Center (PDF & Excel)",
-                subtitle = "Branch scope: $branchLabel"
-            )
+            ErpCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    BrandLogoBadge(
+                        modifier = Modifier.size(width = 66.dp, height = 56.dp),
+                        cornerRadius = 10.dp,
+                        innerPadding = 3.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Reports Center (PDF & Excel)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SlateNavy900
+                        )
+                        Text(
+                            "Branch scope: $branchLabel · Branded with official logo",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateMuted
+                        )
+                    }
+                }
+            }
         }
 
         if (!canDownload) {

@@ -89,6 +89,7 @@ import com.example.auth.performSignOut
 import com.example.data.AppMode
 import com.example.data.ErpRepository
 import com.example.data.LocalErpDataSource
+import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.PanicAlarmDialog
 import com.example.ui.components.RoleAndModeSheet
 import com.example.ui.screens.AdminBranchesScreen
@@ -457,33 +458,45 @@ private fun ErpAppShell(
                         }
                     },
                     title = {
-                        Column {
-                            Text(
-                                if (currentScreen == ShellScreen.HOME) orgName else currentScreen.title,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = SlateNavy900,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Box {
-                                Text(
-                                    effectiveBranchLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SapphirePrimary,
-                                    modifier = Modifier.clickable(enabled = !activeRole.isBranchRestricted && branches.isNotEmpty()) {
-                                        showBranchMenu = true
-                                    }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (currentScreen == ShellScreen.HOME) {
+                                BrandLogoBadge(
+                                    modifier = Modifier.size(width = 42.dp, height = 36.dp),
+                                    cornerRadius = 8.dp,
+                                    innerPadding = 2.dp
                                 )
-                                DropdownMenu(expanded = showBranchMenu, onDismissRequest = { showBranchMenu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("All Branches") },
-                                        onClick = { vm.selectBranchFilter(""); showBranchMenu = false }
+                            }
+                            Column {
+                                Text(
+                                    if (currentScreen == ShellScreen.HOME) orgName else currentScreen.title,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = SlateNavy900,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Box {
+                                    Text(
+                                        effectiveBranchLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SapphirePrimary,
+                                        modifier = Modifier.clickable(enabled = !activeRole.isBranchRestricted && branches.isNotEmpty()) {
+                                            showBranchMenu = true
+                                        }
                                     )
-                                    branches.forEach { b ->
+                                    DropdownMenu(expanded = showBranchMenu, onDismissRequest = { showBranchMenu = false }) {
                                         DropdownMenuItem(
-                                            text = { Text(b.name) },
-                                            onClick = { vm.selectBranchFilter(b.id); showBranchMenu = false }
+                                            text = { Text("All Branches") },
+                                            onClick = { vm.selectBranchFilter(""); showBranchMenu = false }
                                         )
+                                        branches.forEach { b ->
+                                            DropdownMenuItem(
+                                                text = { Text(b.name) },
+                                                onClick = { vm.selectBranchFilter(b.id); showBranchMenu = false }
+                                            )
+                                        }
                                     }
                                 }
                             }
