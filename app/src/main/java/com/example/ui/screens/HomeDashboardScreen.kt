@@ -22,10 +22,13 @@ import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Approval
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Nightlight
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Route
@@ -54,12 +57,15 @@ import com.example.data.ActiveSessionRole
 import com.example.data.AppMode
 import com.example.data.AttendanceLog
 import com.example.data.Branch
+import com.example.data.ComplaintTicket
 import com.example.data.GatePass
 import com.example.data.OnboardingRecord
 import com.example.data.PanicAlert
 import com.example.data.PatrolLog
+import com.example.data.PayslipRecord
 import com.example.data.SiteVisit
 import com.example.data.TankerLog
+import com.example.data.TicketStatus
 import com.example.data.VisitStatus
 import com.example.data.ApprovalStatus
 import com.example.data.todayDateKey
@@ -85,7 +91,7 @@ import com.example.ui.theme.TealSoft
 import com.example.ui.theme.TealWater
 
 enum class ErpNavTarget {
-    ATTENDANCE, PATROL, SITE_VISITS, APPROVALS, WATER, GATE_PASS, VEHICLES, ONBOARDING, REPORTS, ADMIN_BRANCHES, DIRECTORY
+    ATTENDANCE, PATROL, SITE_VISITS, APPROVALS, WATER, GATE_PASS, VEHICLES, ONBOARDING, FEEDBACK_CHAT, TICKETS, PAYROLL, REPORTS, ADMIN_BRANCHES, DIRECTORY
 }
 
 @Composable
@@ -100,6 +106,8 @@ fun HomeDashboardScreen(
     tankers: List<TankerLog>,
     gatePasses: List<GatePass>,
     onboardingRecords: List<OnboardingRecord>,
+    complaintTickets: List<ComplaintTicket>,
+    payslips: List<PayslipRecord>,
     panicAlerts: List<PanicAlert>,
     isSeeding: Boolean,
     onSeedStarter: () -> Unit,
@@ -118,6 +126,9 @@ fun HomeDashboardScreen(
         it.visitStatus == VisitStatus.COMPLETED.name && it.approvalStatus == ApprovalStatus.PENDING.name
     }
     val totalPendingApprovals = pendingPasses + pendingOnboarding + pendingVisits
+    val openTicketsCount = complaintTickets.count {
+        it.status == TicketStatus.OPEN.name || it.status == TicketStatus.ASSIGNED.name || it.status == TicketStatus.IN_PROGRESS.name
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -342,17 +353,47 @@ fun HomeDashboardScreen(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    ModuleQuickTile(Icons.Outlined.Call, "Branch Directory", "Direct call staff", EmeraldSuccess, EmeraldSoft, Modifier.weight(1f)) {
+                    ModuleQuickTile(Icons.Outlined.Forum, "Feedback & Chat", "Client live ratings & chat", SapphirePrimary, SapphireSoft, Modifier.weight(1f)) {
+                        onNavigate(ErpNavTarget.FEEDBACK_CHAT)
+                    }
+                    ModuleQuickTile(
+                        Icons.Outlined.ConfirmationNumber,
+                        "Complaint Tickets",
+                        if (openTicketsCount > 0) "$openTicketsCount active tickets" else "Step-wise reply & track",
+                        if (openTicketsCount > 0) CrimsonAlert else AmberWarning,
+                        if (openTicketsCount > 0) CrimsonSoft else AmberSoft,
+                        Modifier.weight(1f)
+                    ) {
+                        onNavigate(ErpNavTarget.TICKETS)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    ModuleQuickTile(
+                        Icons.Outlined.Payments,
+                        "Payroll & Payslips",
+                        if (payslips.isNotEmpty()) "${payslips.size} PDFs · PF/ESIC auto" else "Auto compliance PDF",
+                        EmeraldSuccess,
+                        EmeraldSoft,
+                        Modifier.weight(1f)
+                    ) {
+                        onNavigate(ErpNavTarget.PAYROLL)
+                    }
+                    ModuleQuickTile(Icons.Outlined.Call, "Branch Directory", "Direct call staff", TealWater, TealSoft, Modifier.weight(1f)) {
                         onNavigate(ErpNavTarget.DIRECTORY)
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     if (activeRole.canDownloadReports) {
-                        ModuleQuickTile(Icons.Outlined.PictureAsPdf, "Reports Center", "8 PDF & Excel exports", CrimsonAlert, CrimsonSoft, Modifier.weight(1f)) {
+                        ModuleQuickTile(Icons.Outlined.PictureAsPdf, "Reports Center", "9 PDF & Excel exports", CrimsonAlert, CrimsonSoft, Modifier.weight(1f)) {
                             onNavigate(ErpNavTarget.REPORTS)
                         }
                     } else {
                         ModuleQuickTile(Icons.Outlined.AdminPanelSettings, "Access Info", activeRole.permission.label, SlateMuted, SapphireSoft, Modifier.weight(1f)) {
                             onOpenRoleSwitcher()
                         }
+                    }
+                    ModuleQuickTile(Icons.Outlined.AdminPanelSettings, "Access & Roles", activeRole.role.label, SlateNavy900, SapphireSoft, Modifier.weight(1f)) {
+                        onOpenRoleSwitcher()
                     }
                 }
                 if (appMode == AppMode.ADMIN) {

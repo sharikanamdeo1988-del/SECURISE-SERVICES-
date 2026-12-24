@@ -16,6 +16,7 @@ import com.example.data.AttendanceLog
 import com.example.data.GatePass
 import com.example.data.OnboardingRecord
 import com.example.data.PatrolLog
+import com.example.data.PayslipRecord
 import com.example.data.SiteVisit
 import com.example.data.TankerLog
 import com.example.data.WaterMotorLog
@@ -265,6 +266,39 @@ object ReportExporter {
                     listOf(it.uanNo, it.esicNo).filter { s -> s.isNotBlank() }.joinToString(" / ").ifBlank { "—" },
                     "${it.bankName} (${it.bankIfsc})",
                     it.status.replace('_', ' ')
+                )
+            }
+        )
+    }
+
+    fun buildPayrollReport(orgName: String, branchLabel: String, payslips: List<PayslipRecord>): ReportTable {
+        val totalGross = payslips.sumOf { it.grossEarnings }
+        val totalPfEsic = payslips.sumOf { it.pfEmployee + it.esicEmployee + it.pfEmployer + it.esicEmployer }
+        val totalNet = payslips.sumOf { it.netPay }
+        return ReportTable(
+            title = "Payroll & Compliance Summary Report",
+            subtitle = "$orgName · Branch: $branchLabel · Generated ${timestampNow()}",
+            fileSlug = "payroll_compliance_report",
+            kpis = listOf(
+                "Total Slips" to payslips.size.toString(),
+                "Total Gross" to "Rs. %,.0f".format(Locale.US, totalGross),
+                "PF+ESIC Comp." to "Rs. %,.0f".format(Locale.US, totalPfEsic),
+                "Total Net Pay" to "Rs. %,.0f".format(Locale.US, totalNet)
+            ),
+            headers = listOf("Month", "Emp Code", "Employee", "Branch", "Days", "Gross", "PF/ESIC (Emp)", "Other Ded", "Net Pay"),
+            columnWeights = listOf(0.85f, 0.95f, 1.45f, 1.25f, 0.65f, 1.0f, 1.05f, 0.9f, 1.05f),
+            rows = payslips.map {
+                val otherDed = it.professionalTax + it.tds + it.advanceDeduction
+                listOf(
+                    it.monthKey,
+                    it.employeeCode.ifBlank { "—" },
+                    it.employeeName,
+                    it.branchName,
+                    if (it.payableDays % 1.0 == 0.0) it.payableDays.toLong().toString() else String.format(Locale.US, "%.1f", it.payableDays),
+                    "%,.0f".format(Locale.US, it.grossEarnings),
+                    "%,.0f".format(Locale.US, it.pfEmployee + it.esicEmployee),
+                    "%,.0f".format(Locale.US, otherDed),
+                    "%,.0f".format(Locale.US, it.netPay)
                 )
             }
         )

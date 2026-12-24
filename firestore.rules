@@ -316,6 +316,88 @@ service cloud.firestore {
              isValidTs(d.createdAt);
     }
 
+    function isValidClientFeedback(d) {
+      return isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.clientName, 120) &&
+             isOptStr(d, 'clientRole', 80) &&
+             isStr(d.category, 80) &&
+             isNonNegNum(d.rating) && d.rating >= 1 && d.rating <= 5 &&
+             isStr(d.message, 600) && d.message.size() >= 1 &&
+             isNonNegNum(d.createdAtMs) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidChatMessage(d) {
+      return isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.senderName, 120) &&
+             isOptStr(d, 'senderRole', 80) &&
+             isStr(d.text, 800) && d.text.size() >= 1 &&
+             isNonNegNum(d.sentAtMs) &&
+             isValidTs(d.createdAt);
+    }
+
+    function isValidComplaintTicket(d) {
+      return isStr(d.ticketCode, 40) &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.category, 80) &&
+             d.priority in ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] &&
+             isStr(d.subject, 160) && d.subject.size() >= 1 &&
+             isOptStr(d, 'description', 800) &&
+             isStr(d.raisedBy, 120) &&
+             isOptStr(d, 'raisedByRole', 80) &&
+             isOptStr(d, 'assignedTo', 120) &&
+             d.status in ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'] &&
+             isOptStr(d, 'photoPath', 500) &&
+             (!('steps' in d) || (d.steps is list && d.steps.size() <= 50 && (d.steps.size() == 0 || d.steps[0] is string))) &&
+             isNonNegNum(d.createdAtMs) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidPayslip(d) {
+      return isStr(d.slipNumber, 40) &&
+             isStr(d.monthKey, 20) &&
+             isStr(d.employeeId, 128) &&
+             isOptStr(d, 'employeeCode', 40) &&
+             isStr(d.employeeName, 120) && d.employeeName.size() >= 1 &&
+             isOptStr(d, 'departmentName', 100) &&
+             isOptStr(d, 'designation', 100) &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isOptStr(d, 'bankName', 120) &&
+             isOptStr(d, 'bankAccount', 50) &&
+             isOptStr(d, 'bankIfsc', 30) &&
+             isOptStr(d, 'panNo', 30) &&
+             isOptStr(d, 'uanNo', 40) &&
+             isOptStr(d, 'esicNo', 40) &&
+             isNonNegNum(d.totalMonthDays) && d.totalMonthDays <= 31 &&
+             isNonNegNum(d.payableDays) && d.payableDays <= 31 &&
+             isNonNegNum(d.workedHours) &&
+             isNonNegNum(d.overtimeHours) &&
+             isNonNegNum(d.basicPay) &&
+             isNonNegNum(d.hra) &&
+             isNonNegNum(d.conveyance) &&
+             isNonNegNum(d.specialAllowance) &&
+             isNonNegNum(d.overtimePay) &&
+             isNonNegNum(d.grossEarnings) &&
+             isOptBool(d, 'pfEnabled') &&
+             isNonNegNum(d.pfEmployee) &&
+             isNonNegNum(d.pfEmployer) &&
+             isOptBool(d, 'esicEnabled') &&
+             isNonNegNum(d.esicEmployee) &&
+             isNonNegNum(d.esicEmployer) &&
+             isNonNegNum(d.professionalTax) &&
+             isNonNegNum(d.tds) &&
+             isNonNegNum(d.advanceDeduction) &&
+             isNonNegNum(d.totalDeductions) &&
+             isNonNegNum(d.netPay) &&
+             isOptStr(d, 'generatedBy', 120) &&
+             isNonNegNum(d.generatedAtMs) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -582,6 +664,53 @@ service cloud.firestore {
                          isValidPanicAlert(incoming());
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(alertId);
+      }
+
+      match /clientFeedback/{feedbackId} {
+        allow get: if isOwner(userId) && isValidId(feedbackId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(feedbackId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'clientName', 'category', 'rating', 'message', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'clientName', 'clientRole', 'category', 'rating', 'message', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidClientFeedback(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(feedbackId);
+      }
+
+      match /chatMessages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(messageId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'senderName', 'text', 'sentAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'senderName', 'senderRole', 'text', 'sentAtMs', 'createdAt']) &&
+                         isValidChatMessage(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+
+      match /complaintTickets/{ticketId} {
+        allow get: if isOwner(userId) && isValidId(ticketId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(ticketId) &&
+                         incoming().keys().hasAll(['ticketCode', 'branchId', 'branchName', 'category', 'priority', 'subject', 'raisedBy', 'status', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ticketCode', 'branchId', 'branchName', 'category', 'priority', 'subject', 'description', 'raisedBy', 'raisedByRole', 'assignedTo', 'status', 'photoPath', 'steps', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidComplaintTicket(incoming());
+        allow update: if isOwner(userId) && isValidId(ticketId) &&
+                         isValidComplaintTicket(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedTo', 'steps', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(ticketId);
+      }
+
+      match /payslips/{payslipId} {
+        allow get: if isOwner(userId) && isValidId(payslipId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(payslipId) &&
+                         incoming().keys().hasAll(['slipNumber', 'monthKey', 'employeeId', 'employeeName', 'branchId', 'branchName', 'totalMonthDays', 'payableDays', 'basicPay', 'grossEarnings', 'totalDeductions', 'netPay', 'generatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['slipNumber', 'monthKey', 'employeeId', 'employeeCode', 'employeeName', 'departmentName', 'designation', 'branchId', 'branchName', 'bankName', 'bankAccount', 'bankIfsc', 'panNo', 'uanNo', 'esicNo', 'totalMonthDays', 'payableDays', 'workedHours', 'overtimeHours', 'basicPay', 'hra', 'conveyance', 'specialAllowance', 'overtimePay', 'grossEarnings', 'pfEnabled', 'pfEmployee', 'pfEmployer', 'esicEnabled', 'esicEmployee', 'esicEmployer', 'professionalTax', 'tds', 'advanceDeduction', 'totalDeductions', 'netPay', 'generatedBy', 'generatedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidPayslip(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(payslipId);
       }
     }
   }

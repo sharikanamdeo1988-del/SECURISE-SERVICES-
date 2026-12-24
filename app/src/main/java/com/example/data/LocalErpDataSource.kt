@@ -40,6 +40,10 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
     private val vehiclesFlow = MutableStateFlow<List<RegisteredVehicle>>(emptyList())
     private val onboardingFlow = MutableStateFlow<List<OnboardingRecord>>(emptyList())
     private val panicAlertsFlow = MutableStateFlow<List<PanicAlert>>(emptyList())
+    private val feedbackFlow = MutableStateFlow<List<ClientFeedback>>(emptyList())
+    private val chatFlow = MutableStateFlow<List<ChatMessage>>(emptyList())
+    private val ticketsFlow = MutableStateFlow<List<ComplaintTicket>>(emptyList())
+    private val payslipsFlow = MutableStateFlow<List<PayslipRecord>>(emptyList())
 
     init {
         loadFromDisk()
@@ -66,6 +70,10 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
     override fun observeVehicles(): Flow<List<RegisteredVehicle>> = vehiclesFlow.asStateFlow()
     override fun observeOnboarding(): Flow<List<OnboardingRecord>> = onboardingFlow.asStateFlow()
     override fun observePanicAlerts(): Flow<List<PanicAlert>> = panicAlertsFlow.asStateFlow()
+    override fun observeClientFeedback(): Flow<List<ClientFeedback>> = feedbackFlow.asStateFlow()
+    override fun observeChatMessages(): Flow<List<ChatMessage>> = chatFlow.asStateFlow()
+    override fun observeComplaintTickets(): Flow<List<ComplaintTicket>> = ticketsFlow.asStateFlow()
+    override fun observePayslips(): Flow<List<PayslipRecord>> = payslipsFlow.asStateFlow()
 
     override suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit> = runCatching {
         val cleanPhone = emergencyPhone.trim().take(30)
@@ -481,6 +489,88 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         persistToDisk()
     }
 
+    override suspend fun addClientFeedback(f: ClientFeedback): Result<Unit> = runCatching {
+        require(f.message.isNotBlank()) { "Feedback comment is required." }
+        val now = if (f.createdAtMs > 0L) f.createdAtMs else System.currentTimeMillis()
+        feedbackFlow.value = listOf(f.copy(id = newId(), createdAtMs = now)) + feedbackFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun deleteClientFeedback(id: String): Result<Unit> = runCatching {
+        feedbackFlow.value = feedbackFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun sendChatMessage(m: ChatMessage): Result<Unit> = runCatching {
+        require(m.text.isNotBlank()) { "Message cannot be empty." }
+        val now = if (m.sentAtMs > 0L) m.sentAtMs else System.currentTimeMillis()
+        chatFlow.value = chatFlow.value + m.copy(id = newId(), sentAtMs = now)
+        persistToDisk()
+    }
+
+    override suspend fun deleteChatMessage(id: String): Result<Unit> = runCatching {
+        chatFlow.value = chatFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun createComplaintTicket(t: ComplaintTicket): Result<Unit> = runCatching {
+        require(t.subject.isNotBlank()) { "Ticket subject is required." }
+        val now = if (t.createdAtMs > 0L) t.createdAtMs else System.currentTimeMillis()
+        val code = t.ticketCode.ifBlank { "TKT-${(1000..9999).random()}" }
+        val initStep = encodeTicketStep(
+            TicketStep(now, t.raisedBy.ifBlank { "Client" }, t.raisedByRole, TicketStatus.OPEN.name, "Ticket raised: ${t.description.ifBlank { t.subject }}")
+        )
+        ticketsFlow.value = listOf(
+            t.copy(id = newId(), ticketCode = code, status = TicketStatus.OPEN.name, steps = listOf(initStep), createdAtMs = now)
+        ) + ticketsFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun addTicketReply(
+        ticket: ComplaintTicket,
+        newStatus: TicketStatus,
+        authorName: String,
+        authorRole: String,
+        replyText: String,
+        assignedTo: String
+    ): Result<Unit> = runCatching {
+        val step = encodeTicketStep(
+            TicketStep(System.currentTimeMillis(), authorName.ifBlank { "Admin" }, authorRole, newStatus.name, replyText.trim())
+        )
+        ticketsFlow.value = ticketsFlow.value.map {
+            if (it.id == ticket.id) it.copy(status = newStatus.name, assignedTo = assignedTo, steps = (it.steps + step).takeLast(50))
+            else it
+        }
+        persistToDisk()
+    }
+
+    override suspend fun deleteComplaintTicket(id: String): Result<Unit> = runCatching {
+        ticketsFlow.value = ticketsFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun savePayslip(p: PayslipRecord): Result<Unit> = runCatching {
+        val now = if (p.generatedAtMs > 0L) p.generatedAtMs else System.currentTimeMillis()
+        val slipNo = p.slipNumber.ifBlank { "PAY-${p.monthKey.replace("-", "")}-${(100..999).random()}" }
+        payslipsFlow.value = listOf(p.copy(id = newId(), slipNumber = slipNo, generatedAtMs = now)) + payslipsFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun savePayslipsBatch(list: List<PayslipRecord>): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
+        val created = list.map { p ->
+            val slipNo = p.slipNumber.ifBlank { "PAY-${p.monthKey.replace("-", "")}-${(100..999).random()}" }
+            p.copy(id = newId(), slipNumber = slipNo, generatedAtMs = now)
+        }
+        payslipsFlow.value = created + payslipsFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun deletePayslip(id: String): Result<Unit> = runCatching {
+        payslipsFlow.value = payslipsFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
     override suspend fun seedStarterSetup(): Result<Unit> = runCatching {
         val branchA = Branch(newId(), "HQ Industrial Campus", "HQ-01", "Plot 14, Sector 62", "Noida", "Rajesh Verma", "+919876543210", latitude = 28.6279, longitude = 77.3649, radiusMeters = 150L)
         val branchB = Branch(newId(), "West Logistics Hub", "WL-02", "NH-48 Logistics Park", "Gurugram", "Sunil Nair", "+919811223344", latitude = 28.4595, longitude = 77.0266, radiusMeters = 200L)
@@ -690,6 +780,50 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
                     put("alertNote", it.alertNote); put("triggeredAtMs", it.triggeredAtMs)
                 }
             }))
+            root.put("clientFeedback", JSONArray(feedbackFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("clientName", it.clientName); put("clientRole", it.clientRole); put("category", it.category)
+                    put("rating", it.rating); put("message", it.message); put("createdAtMs", it.createdAtMs)
+                }
+            }))
+            root.put("chatMessages", JSONArray(chatFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("senderName", it.senderName); put("senderRole", it.senderRole)
+                    put("text", it.text); put("sentAtMs", it.sentAtMs)
+                }
+            }))
+            root.put("complaintTickets", JSONArray(ticketsFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("ticketCode", it.ticketCode); put("branchId", it.branchId)
+                    put("branchName", it.branchName); put("category", it.category); put("priority", it.priority)
+                    put("subject", it.subject); put("description", it.description); put("raisedBy", it.raisedBy)
+                    put("raisedByRole", it.raisedByRole); put("assignedTo", it.assignedTo); put("status", it.status)
+                    put("photoPath", it.photoPath); put("steps", JSONArray(it.steps)); put("createdAtMs", it.createdAtMs)
+                }
+            }))
+            root.put("payslips", JSONArray(payslipsFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("slipNumber", it.slipNumber); put("monthKey", it.monthKey)
+                    put("employeeId", it.employeeId); put("employeeCode", it.employeeCode); put("employeeName", it.employeeName)
+                    put("departmentName", it.departmentName); put("designation", it.designation)
+                    put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("bankName", it.bankName); put("bankAccount", it.bankAccount); put("bankIfsc", it.bankIfsc)
+                    put("panNo", it.panNo); put("uanNo", it.uanNo); put("esicNo", it.esicNo)
+                    put("totalMonthDays", it.totalMonthDays); put("payableDays", it.payableDays)
+                    put("workedHours", it.workedHours); put("overtimeHours", it.overtimeHours)
+                    put("basicPay", it.basicPay); put("hra", it.hra); put("conveyance", it.conveyance)
+                    put("specialAllowance", it.specialAllowance); put("overtimePay", it.overtimePay)
+                    put("grossEarnings", it.grossEarnings); put("pfEnabled", it.pfEnabled)
+                    put("pfEmployee", it.pfEmployee); put("pfEmployer", it.pfEmployer)
+                    put("esicEnabled", it.esicEnabled); put("esicEmployee", it.esicEmployee)
+                    put("esicEmployer", it.esicEmployer); put("professionalTax", it.professionalTax)
+                    put("tds", it.tds); put("advanceDeduction", it.advanceDeduction)
+                    put("totalDeductions", it.totalDeductions); put("netPay", it.netPay)
+                    put("generatedBy", it.generatedBy); put("generatedAtMs", it.generatedAtMs)
+                }
+            }))
             storeFile.writeText(root.toString(), Charsets.UTF_8)
         }
     }
@@ -820,6 +954,53 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
             }
             panicAlertsFlow.value = root.optJSONArray("panicAlerts").mapObjects { o ->
                 PanicAlert(o.optString("id"), o.optString("triggeredBy"), o.optString("roleLabel"), o.optString("branchName"), o.optString("emergencyPhone"), o.optString("alertNote"), o.optLong("triggeredAtMs"))
+            }
+            feedbackFlow.value = root.optJSONArray("clientFeedback").mapObjects { o ->
+                ClientFeedback(
+                    o.optString("id"), o.optString("branchId"), o.optString("branchName"),
+                    o.optString("clientName"), o.optString("clientRole"), o.optString("category"),
+                    o.optLong("rating", 5L), o.optString("message"), o.optLong("createdAtMs")
+                )
+            }
+            chatFlow.value = root.optJSONArray("chatMessages").mapObjects { o ->
+                ChatMessage(
+                    o.optString("id"), o.optString("branchId"), o.optString("branchName"),
+                    o.optString("senderName"), o.optString("senderRole"),
+                    o.optString("text"), o.optLong("sentAtMs")
+                )
+            }
+            ticketsFlow.value = root.optJSONArray("complaintTickets").mapObjects { o ->
+                val stArr = o.optJSONArray("steps")
+                val steps = if (stArr != null) (0 until stArr.length()).map { stArr.optString(it) } else emptyList()
+                ComplaintTicket(
+                    id = o.optString("id"), ticketCode = o.optString("ticketCode"),
+                    branchId = o.optString("branchId"), branchName = o.optString("branchName"),
+                    category = o.optString("category"), priority = o.optString("priority"),
+                    subject = o.optString("subject"), description = o.optString("description"),
+                    raisedBy = o.optString("raisedBy"), raisedByRole = o.optString("raisedByRole"),
+                    assignedTo = o.optString("assignedTo"), status = o.optString("status"),
+                    photoPath = o.optString("photoPath"), steps = steps, createdAtMs = o.optLong("createdAtMs")
+                )
+            }
+            payslipsFlow.value = root.optJSONArray("payslips").mapObjects { o ->
+                PayslipRecord(
+                    id = o.optString("id"), slipNumber = o.optString("slipNumber"), monthKey = o.optString("monthKey"),
+                    employeeId = o.optString("employeeId"), employeeCode = o.optString("employeeCode"),
+                    employeeName = o.optString("employeeName"), departmentName = o.optString("departmentName"),
+                    designation = o.optString("designation"), branchId = o.optString("branchId"), branchName = o.optString("branchName"),
+                    bankName = o.optString("bankName"), bankAccount = o.optString("bankAccount"), bankIfsc = o.optString("bankIfsc"),
+                    panNo = o.optString("panNo"), uanNo = o.optString("uanNo"), esicNo = o.optString("esicNo"),
+                    totalMonthDays = o.optLong("totalMonthDays", 30L), payableDays = o.optDouble("payableDays", 30.0),
+                    workedHours = o.optDouble("workedHours", 0.0), overtimeHours = o.optDouble("overtimeHours", 0.0),
+                    basicPay = o.optDouble("basicPay", 0.0), hra = o.optDouble("hra", 0.0),
+                    conveyance = o.optDouble("conveyance", 0.0), specialAllowance = o.optDouble("specialAllowance", 0.0),
+                    overtimePay = o.optDouble("overtimePay", 0.0), grossEarnings = o.optDouble("grossEarnings", 0.0),
+                    pfEnabled = o.optBoolean("pfEnabled", true), pfEmployee = o.optDouble("pfEmployee", 0.0), pfEmployer = o.optDouble("pfEmployer", 0.0),
+                    esicEnabled = o.optBoolean("esicEnabled", true), esicEmployee = o.optDouble("esicEmployee", 0.0), esicEmployer = o.optDouble("esicEmployer", 0.0),
+                    professionalTax = o.optDouble("professionalTax", 0.0), tds = o.optDouble("tds", 0.0),
+                    advanceDeduction = o.optDouble("advanceDeduction", 0.0), totalDeductions = o.optDouble("totalDeductions", 0.0),
+                    netPay = o.optDouble("netPay", 0.0), generatedBy = o.optString("generatedBy"), generatedAtMs = o.optLong("generatedAtMs")
+                )
             }
         }
     }

@@ -120,6 +120,31 @@ enum class VisitStatus(val label: String) {
     }
 }
 
+enum class TicketStatus(val label: String, val stepIndex: Int) {
+    OPEN("Open", 0),
+    ASSIGNED("Assigned", 1),
+    IN_PROGRESS("In Progress", 2),
+    RESOLVED("Resolved", 3),
+    CLOSED("Closed", 4);
+
+    companion object {
+        fun fromRaw(raw: String): TicketStatus =
+            entries.firstOrNull { it.name == raw } ?: OPEN
+    }
+}
+
+enum class TicketPriority(val label: String) {
+    LOW("Low"),
+    MEDIUM("Medium"),
+    HIGH("High"),
+    CRITICAL("Critical");
+
+    companion object {
+        fun fromRaw(raw: String): TicketPriority =
+            entries.firstOrNull { it.name == raw } ?: MEDIUM
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class OrgSettings(
@@ -509,4 +534,195 @@ fun formatDurationHoursMins(totalMinutes: Long): String {
     val h = safe / 60L
     val m = safe % 60L
     return "${h}h ${m}m"
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ClientFeedback(
+    @DocumentId val id: String = "",
+    val branchId: String = "",
+    val branchName: String = "",
+    val clientName: String = "",
+    val clientRole: String = "",
+    val category: String = "Service Quality",
+    val rating: Long = 5L,
+    val message: String = "",
+    val createdAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessage(
+    @DocumentId val id: String = "",
+    val branchId: String = "",
+    val branchName: String = "",
+    val senderName: String = "",
+    val senderRole: String = "",
+    val text: String = "",
+    val sentAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ComplaintTicket(
+    @DocumentId val id: String = "",
+    val ticketCode: String = "",
+    val branchId: String = "",
+    val branchName: String = "",
+    val category: String = "Security Service",
+    val priority: String = TicketPriority.MEDIUM.name,
+    val subject: String = "",
+    val description: String = "",
+    val raisedBy: String = "",
+    val raisedByRole: String = "",
+    val assignedTo: String = "",
+    val status: String = TicketStatus.OPEN.name,
+    val photoPath: String = "",
+    val steps: List<String> = emptyList(),
+    val createdAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class TicketStep(
+    val timestampMs: Long,
+    val author: String,
+    val role: String,
+    val status: String,
+    val message: String
+)
+
+fun encodeTicketStep(step: TicketStep): String {
+    val cleanAuthor = step.author.replace("||", " ").take(60)
+    val cleanRole = step.role.replace("||", " ").take(40)
+    val cleanMsg = step.message.replace("||", " ").take(320)
+    return "${step.timestampMs}||$cleanAuthor||$cleanRole||${step.status}||$cleanMsg"
+}
+
+fun decodeTicketStep(raw: String): TicketStep {
+    val parts = raw.split("||")
+    return if (parts.size >= 5) {
+        TicketStep(
+            timestampMs = parts[0].toLongOrNull() ?: 0L,
+            author = parts[1],
+            role = parts[2],
+            status = parts[3],
+            message = parts.drop(4).joinToString(" ")
+        )
+    } else {
+        TicketStep(0L, "System", "", TicketStatus.OPEN.name, raw)
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PayslipRecord(
+    @DocumentId val id: String = "",
+    val slipNumber: String = "",
+    val monthKey: String = "",
+    val employeeId: String = "",
+    val employeeCode: String = "",
+    val employeeName: String = "",
+    val departmentName: String = "",
+    val designation: String = "",
+    val branchId: String = "",
+    val branchName: String = "",
+    val bankName: String = "",
+    val bankAccount: String = "",
+    val bankIfsc: String = "",
+    val panNo: String = "",
+    val uanNo: String = "",
+    val esicNo: String = "",
+    val totalMonthDays: Long = 30L,
+    val payableDays: Double = 30.0,
+    val workedHours: Double = 0.0,
+    val overtimeHours: Double = 0.0,
+    val basicPay: Double = 0.0,
+    val hra: Double = 0.0,
+    val conveyance: Double = 0.0,
+    val specialAllowance: Double = 0.0,
+    val overtimePay: Double = 0.0,
+    val grossEarnings: Double = 0.0,
+    val pfEnabled: Boolean = true,
+    val pfEmployee: Double = 0.0,
+    val pfEmployer: Double = 0.0,
+    val esicEnabled: Boolean = true,
+    val esicEmployee: Double = 0.0,
+    val esicEmployer: Double = 0.0,
+    val professionalTax: Double = 0.0,
+    val tds: Double = 0.0,
+    val advanceDeduction: Double = 0.0,
+    val totalDeductions: Double = 0.0,
+    val netPay: Double = 0.0,
+    val generatedBy: String = "",
+    val generatedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+fun computePayslip(
+    base: PayslipRecord,
+    pfPercent: Double = 12.0,
+    pfCapWage: Double = 15000.0,
+    esicEmpPercent: Double = 0.75,
+    esicErPercent: Double = 3.25,
+    esicCeiling: Double = 21000.0
+): PayslipRecord {
+    fun r2(v: Double): Double = kotlin.math.round(v * 100.0) / 100.0
+    val gross = r2(base.basicPay + base.hra + base.conveyance + base.specialAllowance + base.overtimePay)
+    val pfWage = base.basicPay.coerceAtMost(pfCapWage)
+    val pfEmp = if (base.pfEnabled) r2(pfWage * (pfPercent / 100.0)) else 0.0
+    val pfEr = if (base.pfEnabled) r2(pfWage * ((pfPercent + 1.0) / 100.0)) else 0.0
+    val esicApplicable = base.esicEnabled && gross <= esicCeiling && gross > 0.0
+    val esicEmp = if (esicApplicable) r2(gross * (esicEmpPercent / 100.0)) else 0.0
+    val esicEr = if (esicApplicable) r2(gross * (esicErPercent / 100.0)) else 0.0
+    val totalDed = r2(pfEmp + esicEmp + base.professionalTax + base.tds + base.advanceDeduction)
+    val net = r2((gross - totalDed).coerceAtLeast(0.0))
+    return base.copy(
+        grossEarnings = gross,
+        pfEmployee = pfEmp,
+        pfEmployer = pfEr,
+        esicEmployee = esicEmp,
+        esicEmployer = esicEr,
+        totalDeductions = totalDed,
+        netPay = net
+    )
+}
+
+fun amountInWordsIndian(amount: Double): String {
+    val rupees = amount.toLong().coerceAtLeast(0L)
+    if (rupees == 0L) return "Zero Rupees Only"
+    val ones = arrayOf(
+        "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+        "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"
+    )
+    val tens = arrayOf("", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety")
+    fun twoDigit(n: Long): String = when {
+        n < 20 -> ones[n.toInt()]
+        else -> listOf(tens[(n / 10).toInt()], ones[(n % 10).toInt()]).filter { it.isNotBlank() }.joinToString(" ")
+    }
+    fun convert(n: Long): String = buildString {
+        var rem = n
+        if (rem >= 10_000_000L) {
+            append(convert(rem / 10_000_000L)).append(" Crore ")
+            rem %= 10_000_000L
+        }
+        if (rem >= 100_000L) {
+            append(twoDigit(rem / 100_000L)).append(" Lakh ")
+            rem %= 100_000L
+        }
+        if (rem >= 1000L) {
+            append(twoDigit(rem / 1000L)).append(" Thousand ")
+            rem %= 1000L
+        }
+        if (rem >= 100L) {
+            append(ones[(rem / 100L).toInt()]).append(" Hundred ")
+            rem %= 100L
+        }
+        if (rem > 0L) append(twoDigit(rem))
+    }.trim()
+    return "${convert(rupees)} Rupees Only"
 }

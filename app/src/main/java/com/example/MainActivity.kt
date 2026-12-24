@@ -98,12 +98,15 @@ import com.example.ui.screens.ApprovalsScreen
 import com.example.ui.screens.AttendanceScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ErpNavTarget
+import com.example.ui.screens.FeedbackChatScreen
 import com.example.ui.screens.GatePassScreen
 import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PatrolScreen
+import com.example.ui.screens.PayrollScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SiteVisitScreen
+import com.example.ui.screens.TicketsScreen
 import com.example.ui.screens.VehicleVerifyScreen
 import com.example.ui.screens.WaterScreen
 import com.example.ui.theme.CanvasSteel
@@ -137,6 +140,9 @@ private enum class ShellScreen(
     APPROVALS("Approvals Panel", null, null, "screen_approvals"),
     VEHICLES("Vehicle Verify", null, null, "screen_vehicles"),
     ONBOARDING("Onboarding & ID", Icons.Outlined.Badge, Icons.Outlined.Badge, "screen_onboarding"),
+    FEEDBACK_CHAT("Feedback & Chat", null, null, "screen_feedback_chat"),
+    TICKETS("Complaint Tickets", null, null, "screen_tickets"),
+    PAYROLL("Payroll & Payslips", null, null, "screen_payroll"),
     ADMIN_BRANCHES("Admin & Access", Icons.Outlined.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "screen_admin")
 }
 
@@ -273,6 +279,10 @@ private fun ErpAppShell(
     val vehicles by vm.vehicles.collectAsStateWithLifecycle()
     val onboarding by vm.onboardingRecords.collectAsStateWithLifecycle()
     val panicAlerts by vm.panicAlerts.collectAsStateWithLifecycle()
+    val clientFeedback by vm.clientFeedback.collectAsStateWithLifecycle()
+    val chatMessages by vm.chatMessages.collectAsStateWithLifecycle()
+    val complaintTickets by vm.complaintTickets.collectAsStateWithLifecycle()
+    val payslips by vm.payslips.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackMsg) {
@@ -318,6 +328,10 @@ private fun ErpAppShell(
     val fPasses = remember(gatePasses, effectiveBranchId) { if (effectiveBranchId.isBlank()) gatePasses else gatePasses.filter { it.branchId == effectiveBranchId } }
     val fVehicles = remember(vehicles, effectiveBranchId) { if (effectiveBranchId.isBlank()) vehicles else vehicles.filter { it.branchId == effectiveBranchId } }
     val fOnboarding = remember(onboarding, effectiveBranchId) { if (effectiveBranchId.isBlank()) onboarding else onboarding.filter { it.branchId == effectiveBranchId } }
+    val fFeedback = remember(clientFeedback, effectiveBranchId) { if (effectiveBranchId.isBlank()) clientFeedback else clientFeedback.filter { it.branchId == effectiveBranchId || it.branchId.isBlank() } }
+    val fChat = remember(chatMessages, effectiveBranchId) { if (effectiveBranchId.isBlank()) chatMessages else chatMessages.filter { it.branchId == effectiveBranchId || it.branchId.isBlank() } }
+    val fTickets = remember(complaintTickets, effectiveBranchId) { if (effectiveBranchId.isBlank()) complaintTickets else complaintTickets.filter { it.branchId == effectiveBranchId } }
+    val fPayslips = remember(payslips, effectiveBranchId) { if (effectiveBranchId.isBlank()) payslips else payslips.filter { it.branchId == effectiveBranchId } }
 
     val primaryNav = remember(appMode) {
         if (appMode == AppMode.ADMIN) {
@@ -337,6 +351,9 @@ private fun ErpAppShell(
             ErpNavTarget.GATE_PASS -> currentScreen = ShellScreen.GATE
             ErpNavTarget.VEHICLES -> currentScreen = ShellScreen.VEHICLES
             ErpNavTarget.ONBOARDING -> currentScreen = ShellScreen.ONBOARDING
+            ErpNavTarget.FEEDBACK_CHAT -> currentScreen = ShellScreen.FEEDBACK_CHAT
+            ErpNavTarget.TICKETS -> currentScreen = ShellScreen.TICKETS
+            ErpNavTarget.PAYROLL -> currentScreen = ShellScreen.PAYROLL
             ErpNavTarget.REPORTS -> currentScreen = ShellScreen.REPORTS
             ErpNavTarget.ADMIN_BRANCHES -> {
                 adminInitialTab = 0
@@ -366,6 +383,8 @@ private fun ErpAppShell(
                         tankers = fTankers,
                         gatePasses = fPasses,
                         onboardingRecords = fOnboarding,
+                        complaintTickets = fTickets,
+                        payslips = fPayslips,
                         panicAlerts = panicAlerts,
                         isSeeding = isSeeding,
                         onSeedStarter = vm::seedStarterSetup,
@@ -470,6 +489,43 @@ private fun ErpAppShell(
                         onDelete = vm::deleteOnboarding,
                         onShowMessage = vm::showMessage
                     )
+                    ShellScreen.FEEDBACK_CHAT -> FeedbackChatScreen(
+                        activeRole = activeRole,
+                        userDisplayName = userDisplayName,
+                        branches = branches,
+                        employees = fEmployees,
+                        feedbackList = fFeedback,
+                        chatMessages = fChat,
+                        onAddFeedback = vm::addClientFeedback,
+                        onDeleteFeedback = vm::deleteClientFeedback,
+                        onSendMessage = vm::sendChatMessage,
+                        onDeleteMessage = vm::deleteChatMessage,
+                        onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.TICKETS -> TicketsScreen(
+                        activeRole = activeRole,
+                        userDisplayName = userDisplayName,
+                        branches = branches,
+                        tickets = fTickets,
+                        onCreateTicket = vm::createComplaintTicket,
+                        onAddReply = vm::addTicketReply,
+                        onDeleteTicket = vm::deleteComplaintTicket,
+                        onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.PAYROLL -> PayrollScreen(
+                        orgName = orgName,
+                        activeRole = activeRole,
+                        userDisplayName = userDisplayName,
+                        branches = branches,
+                        employees = fEmployees,
+                        attendance = fAttendance,
+                        onboarding = fOnboarding,
+                        payslips = fPayslips,
+                        onSavePayslip = vm::savePayslip,
+                        onSavePayslipsBatch = vm::savePayslipsBatch,
+                        onDeletePayslip = vm::deletePayslip,
+                        onShowMessage = vm::showMessage
+                    )
                     ShellScreen.REPORTS -> ReportsScreen(
                         orgName = orgName,
                         branchLabel = effectiveBranchLabel,
@@ -485,6 +541,7 @@ private fun ErpAppShell(
                         waterLogs = fWaterLogs,
                         gatePasses = fPasses,
                         onboarding = fOnboarding,
+                        payslips = fPayslips,
                         onShowMessage = vm::showMessage
                     )
                     ShellScreen.ADMIN_BRANCHES -> AdminBranchesScreen(

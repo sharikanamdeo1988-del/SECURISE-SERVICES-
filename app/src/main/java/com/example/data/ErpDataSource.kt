@@ -22,6 +22,10 @@ interface ErpDataSource {
     fun observeVehicles(): Flow<List<RegisteredVehicle>>
     fun observeOnboarding(): Flow<List<OnboardingRecord>>
     fun observePanicAlerts(): Flow<List<PanicAlert>>
+    fun observeClientFeedback(): Flow<List<ClientFeedback>>
+    fun observeChatMessages(): Flow<List<ChatMessage>>
+    fun observeComplaintTickets(): Flow<List<ComplaintTicket>>
+    fun observePayslips(): Flow<List<PayslipRecord>>
 
     suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit>
     suspend fun addDepartment(d: Department): Result<Unit>
@@ -117,5 +121,22 @@ interface ErpDataSource {
         emergencyPhone: String,
         note: String = ""
     ): Result<Unit>
+    suspend fun addClientFeedback(f: ClientFeedback): Result<Unit>
+    suspend fun deleteClientFeedback(id: String): Result<Unit>
+    suspend fun sendChatMessage(m: ChatMessage): Result<Unit>
+    suspend fun deleteChatMessage(id: String): Result<Unit>
+    suspend fun createComplaintTicket(t: ComplaintTicket): Result<Unit>
+    suspend fun addTicketReply(
+        ticket: ComplaintTicket,
+        newStatus: TicketStatus,
+        authorName: String,
+        authorRole: String,
+        replyText: String,
+        assignedTo: String = ticket.assignedTo
+    ): Result<Unit>
+    suspend fun deleteComplaintTicket(id: String): Result<Unit>
+    suspend fun savePayslip(p: PayslipRecord): Result<Unit>
+    suspend fun savePayslipsBatch(list: List<PayslipRecord>): Result<Unit>
+    suspend fun deletePayslip(id: String): Result<Unit>
     suspend fun seedStarterSetup(): Result<Unit>
 }

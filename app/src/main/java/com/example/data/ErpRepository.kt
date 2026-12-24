@@ -108,6 +108,10 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
     override fun observeVehicles(): Flow<List<RegisteredVehicle>> = observeSubcollection("vehicles", "createdAt", true)
     override fun observeOnboarding(): Flow<List<OnboardingRecord>> = observeSubcollection("onboarding", "createdAt", true)
     override fun observePanicAlerts(): Flow<List<PanicAlert>> = observeSubcollection("panicAlerts", "triggeredAtMs", true)
+    override fun observeClientFeedback(): Flow<List<ClientFeedback>> = observeSubcollection("clientFeedback", "createdAtMs", true)
+    override fun observeChatMessages(): Flow<List<ChatMessage>> = observeSubcollection("chatMessages", "sentAtMs", false)
+    override fun observeComplaintTickets(): Flow<List<ComplaintTicket>> = observeSubcollection("complaintTickets", "createdAtMs", true)
+    override fun observePayslips(): Flow<List<PayslipRecord>> = observeSubcollection("payslips", "generatedAtMs", true)
 
     private suspend fun safeWrite(
         op: OperationType,
@@ -803,6 +807,171 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
             )
         ).await()
     }
+
+    // --- Client Live Feedback ---
+    override suspend fun addClientFeedback(f: ClientFeedback): Result<Unit> =
+        safeWrite(OperationType.CREATE, "clientFeedback") { uid ->
+            require(f.message.isNotBlank()) { "Feedback comment is required." }
+            val now = if (f.createdAtMs > 0L) f.createdAtMs else System.currentTimeMillis()
+            userCol(uid, "clientFeedback").document().set(
+                mapOf(
+                    "branchId" to f.branchId.take(128),
+                    "branchName" to f.branchName.take(120),
+                    "clientName" to f.clientName.trim().take(120).ifBlank { "Client" },
+                    "clientRole" to f.clientRole.trim().take(80),
+                    "category" to f.category.trim().take(80).ifBlank { "Service Quality" },
+                    "rating" to f.rating.coerceIn(1L, 5L),
+                    "message" to f.message.trim().take(600),
+                    "createdAtMs" to now,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    override suspend fun deleteClientFeedback(id: String) = deleteDoc("clientFeedback", id)
+
+    // --- Authorised Person Direct Chat ---
+    override suspend fun sendChatMessage(m: ChatMessage): Result<Unit> =
+        safeWrite(OperationType.CREATE, "chatMessages") { uid ->
+            require(m.text.isNotBlank()) { "Message cannot be empty." }
+            val now = if (m.sentAtMs > 0L) m.sentAtMs else System.currentTimeMillis()
+            userCol(uid, "chatMessages").document().set(
+                mapOf(
+                    "branchId" to m.branchId.take(128),
+                    "branchName" to m.branchName.take(120),
+                    "senderName" to m.senderName.trim().take(120).ifBlank { "User" },
+                    "senderRole" to m.senderRole.trim().take(80),
+                    "text" to m.text.trim().take(800),
+                    "sentAtMs" to now,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    override suspend fun deleteChatMessage(id: String) = deleteDoc("chatMessages", id)
+
+    // --- Complaint Tickets & Step-wise Replies ---
+    override suspend fun createComplaintTicket(t: ComplaintTicket): Result<Unit> =
+        safeWrite(OperationType.CREATE, "complaintTickets") { uid ->
+            require(t.subject.isNotBlank()) { "Ticket subject is required." }
+            val now = if (t.createdAtMs > 0L) t.createdAtMs else System.currentTimeMillis()
+            val code = t.ticketCode.ifBlank { "TKT-${(1000..9999).random()}" }
+            val initStep = encodeTicketStep(
+                TicketStep(now, t.raisedBy.ifBlank { "Client" }, t.raisedByRole, TicketStatus.OPEN.name, "Ticket raised: ${t.description.ifBlank { t.subject }}")
+            )
+            userCol(uid, "complaintTickets").document().set(
+                mapOf(
+                    "ticketCode" to code.take(40),
+                    "branchId" to t.branchId.take(128),
+                    "branchName" to t.branchName.take(120),
+                    "category" to t.category.trim().take(80).ifBlank { "Security Service" },
+                    "priority" to TicketPriority.fromRaw(t.priority).name,
+                    "subject" to t.subject.trim().take(160),
+                    "description" to t.description.trim().take(800),
+                    "raisedBy" to t.raisedBy.trim().take(120).ifBlank { "Client" },
+                    "raisedByRole" to t.raisedByRole.trim().take(80),
+                    "assignedTo" to t.assignedTo.trim().take(120),
+                    "status" to TicketStatus.OPEN.name,
+                    "photoPath" to t.photoPath.take(500),
+                    "steps" to listOf(initStep),
+                    "createdAtMs" to now,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    override suspend fun addTicketReply(
+        ticket: ComplaintTicket,
+        newStatus: TicketStatus,
+        authorName: String,
+        authorRole: String,
+        replyText: String,
+        assignedTo: String
+    ): Result<Unit> = safeWrite(OperationType.UPDATE, "complaintTickets/${ticket.id}") { uid ->
+        require(replyText.isNotBlank()) { "Reply message is required." }
+        val step = encodeTicketStep(
+            TicketStep(System.currentTimeMillis(), authorName.ifBlank { "Admin" }, authorRole, newStatus.name, replyText.trim())
+        )
+        val updatedSteps = (ticket.steps + step).takeLast(50)
+        userCol(uid, "complaintTickets").document(ticket.id).update(
+            mapOf(
+                "status" to newStatus.name,
+                "assignedTo" to assignedTo.trim().take(120),
+                "steps" to updatedSteps,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    override suspend fun deleteComplaintTicket(id: String) = deleteDoc("complaintTickets", id)
+
+    // --- Payslips & Statutory Compliance ---
+    private fun payslipToMap(p: PayslipRecord): Map<String, Any> {
+        val now = if (p.generatedAtMs > 0L) p.generatedAtMs else System.currentTimeMillis()
+        val slipNo = p.slipNumber.ifBlank { "PAY-${p.monthKey.replace("-", "")}-${(100..999).random()}" }
+        return mapOf(
+            "slipNumber" to slipNo.take(40),
+            "monthKey" to p.monthKey.trim().take(20),
+            "employeeId" to p.employeeId.take(128),
+            "employeeCode" to p.employeeCode.trim().take(40),
+            "employeeName" to p.employeeName.trim().take(120),
+            "departmentName" to p.departmentName.trim().take(100),
+            "designation" to p.designation.trim().take(100),
+            "branchId" to p.branchId.take(128),
+            "branchName" to p.branchName.take(120),
+            "bankName" to p.bankName.trim().take(120),
+            "bankAccount" to p.bankAccount.trim().take(50),
+            "bankIfsc" to p.bankIfsc.trim().uppercase(Locale.US).take(30),
+            "panNo" to p.panNo.trim().uppercase(Locale.US).take(30),
+            "uanNo" to p.uanNo.trim().take(40),
+            "esicNo" to p.esicNo.trim().take(40),
+            "totalMonthDays" to p.totalMonthDays.coerceIn(1L, 31L),
+            "payableDays" to p.payableDays.coerceIn(0.0, 31.0),
+            "workedHours" to p.workedHours.coerceIn(0.0, 744.0),
+            "overtimeHours" to p.overtimeHours.coerceIn(0.0, 400.0),
+            "basicPay" to p.basicPay.coerceIn(0.0, 10_000_000.0),
+            "hra" to p.hra.coerceIn(0.0, 10_000_000.0),
+            "conveyance" to p.conveyance.coerceIn(0.0, 10_000_000.0),
+            "specialAllowance" to p.specialAllowance.coerceIn(0.0, 10_000_000.0),
+            "overtimePay" to p.overtimePay.coerceIn(0.0, 10_000_000.0),
+            "grossEarnings" to p.grossEarnings.coerceIn(0.0, 20_000_000.0),
+            "pfEnabled" to p.pfEnabled,
+            "pfEmployee" to p.pfEmployee.coerceIn(0.0, 5_000_000.0),
+            "pfEmployer" to p.pfEmployer.coerceIn(0.0, 5_000_000.0),
+            "esicEnabled" to p.esicEnabled,
+            "esicEmployee" to p.esicEmployee.coerceIn(0.0, 5_000_000.0),
+            "esicEmployer" to p.esicEmployer.coerceIn(0.0, 5_000_000.0),
+            "professionalTax" to p.professionalTax.coerceIn(0.0, 100_000.0),
+            "tds" to p.tds.coerceIn(0.0, 5_000_000.0),
+            "advanceDeduction" to p.advanceDeduction.coerceIn(0.0, 5_000_000.0),
+            "totalDeductions" to p.totalDeductions.coerceIn(0.0, 20_000_000.0),
+            "netPay" to p.netPay.coerceIn(0.0, 20_000_000.0),
+            "generatedBy" to p.generatedBy.trim().take(120),
+            "generatedAtMs" to now,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+    }
+
+    override suspend fun savePayslip(p: PayslipRecord): Result<Unit> =
+        safeWrite(OperationType.CREATE, "payslips") { uid ->
+            require(p.employeeName.isNotBlank()) { "Employee name is required." }
+            userCol(uid, "payslips").document().set(payslipToMap(p)).await()
+        }
+
+    override suspend fun savePayslipsBatch(list: List<PayslipRecord>): Result<Unit> =
+        safeWrite(OperationType.CREATE, "payslips/batch") { uid ->
+            val batch = db.batch()
+            list.take(40).forEach { p ->
+                val ref = userCol(uid, "payslips").document()
+                batch.set(ref, payslipToMap(p))
+            }
+            batch.commit().await()
+        }
+
+    override suspend fun deletePayslip(id: String) = deleteDoc("payslips", id)
 
     // --- Optional Starter Setup (only when user taps "Load Starter Setup") ---
     override suspend fun seedStarterSetup(): Result<Unit> = safeWrite(OperationType.WRITE, "starterSeed") { uid ->

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Nightlight
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.WaterDrop
@@ -47,6 +48,7 @@ import com.example.data.Employee
 import com.example.data.GatePass
 import com.example.data.OnboardingRecord
 import com.example.data.PatrolLog
+import com.example.data.PayslipRecord
 import com.example.data.SiteVisit
 import com.example.data.TankerLog
 import com.example.data.WaterMotorLog
@@ -92,6 +94,7 @@ fun ReportsScreen(
     waterLogs: List<WaterMotorLog>,
     gatePasses: List<GatePass>,
     onboarding: List<OnboardingRecord>,
+    payslips: List<PayslipRecord>,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -206,7 +209,13 @@ fun ReportsScreen(
             "Aadhaar, PAN, UAN, ESIC, bank & approval status",
             Icons.Outlined.Badge,
             onboarding.size
-        ) { ReportExporter.buildOnboardingReport(orgName, branchLabel, onboarding) }
+        ) { ReportExporter.buildOnboardingReport(orgName, branchLabel, onboarding) },
+        ReportEntry(
+            "Payroll & Compliance Summary Report",
+            "Gross, PF, ESIC, PT, TDS, Advance & Net Pay",
+            Icons.Outlined.ReceiptLong,
+            payslips.size
+        ) { ReportExporter.buildPayrollReport(orgName, branchLabel, payslips) }
     )
 
     LazyColumn(

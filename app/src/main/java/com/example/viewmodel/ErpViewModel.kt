@@ -9,6 +9,9 @@ import com.example.data.AppMode
 import com.example.data.AttendanceLog
 import com.example.data.AttendanceStatus
 import com.example.data.Branch
+import com.example.data.ChatMessage
+import com.example.data.ClientFeedback
+import com.example.data.ComplaintTicket
 import com.example.data.Department
 import com.example.data.Designation
 import com.example.data.Employee
@@ -20,9 +23,11 @@ import com.example.data.OrgSettings
 import com.example.data.PanicAlert
 import com.example.data.PatrolArea
 import com.example.data.PatrolLog
+import com.example.data.PayslipRecord
 import com.example.data.RegisteredVehicle
 import com.example.data.SiteVisit
 import com.example.data.TankerLog
+import com.example.data.TicketStatus
 import com.example.data.UserRole
 import com.example.data.VisitChecklistItem
 import com.example.data.WaterMotorLog
@@ -87,6 +92,10 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
     val vehicles: StateFlow<List<RegisteredVehicle>> = repo.observeVehicles().safeState(emptyList())
     val onboardingRecords: StateFlow<List<OnboardingRecord>> = repo.observeOnboarding().safeState(emptyList())
     val panicAlerts: StateFlow<List<PanicAlert>> = repo.observePanicAlerts().safeState(emptyList())
+    val clientFeedback: StateFlow<List<ClientFeedback>> = repo.observeClientFeedback().safeState(emptyList())
+    val chatMessages: StateFlow<List<ChatMessage>> = repo.observeChatMessages().safeState(emptyList())
+    val complaintTickets: StateFlow<List<ComplaintTicket>> = repo.observeComplaintTickets().safeState(emptyList())
+    val payslips: StateFlow<List<PayslipRecord>> = repo.observePayslips().safeState(emptyList())
 
     fun clearMessage() { _message.value = null }
     fun showMessage(text: String) { _message.value = text }
@@ -277,4 +286,38 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
             repo.logPanicAlert(triggeredBy, role, branch, phone, note)
         }
     }
+
+    fun addClientFeedback(f: ClientFeedback) =
+        runMutation("Feedback submitted. Thank you!") { repo.addClientFeedback(f) }
+    fun deleteClientFeedback(id: String) =
+        runMutation("Feedback removed.") { repo.deleteClientFeedback(id) }
+
+    fun sendChatMessage(m: ChatMessage) =
+        viewModelScope.launch {
+            repo.sendChatMessage(m).onFailure { _message.value = it.message ?: "Unable to send message." }
+        }
+    fun deleteChatMessage(id: String) =
+        runMutation("Message deleted.") { repo.deleteChatMessage(id) }
+
+    fun createComplaintTicket(t: ComplaintTicket) =
+        runMutation("Complaint ticket ${t.ticketCode} raised.") { repo.createComplaintTicket(t) }
+    fun addTicketReply(
+        ticket: ComplaintTicket,
+        newStatus: TicketStatus,
+        authorName: String,
+        authorRole: String,
+        replyText: String,
+        assignedTo: String = ticket.assignedTo
+    ) = runMutation("Ticket updated to ${newStatus.label}.") {
+        repo.addTicketReply(ticket, newStatus, authorName, authorRole, replyText, assignedTo)
+    }
+    fun deleteComplaintTicket(id: String) =
+        runMutation("Ticket deleted.") { repo.deleteComplaintTicket(id) }
+
+    fun savePayslip(p: PayslipRecord) =
+        runMutation("Payslip generated for ${p.employeeName} (${p.monthKey}).") { repo.savePayslip(p) }
+    fun savePayslipsBatch(list: List<PayslipRecord>) =
+        runMutation("${list.size} payslip(s) auto-generated.") { repo.savePayslipsBatch(list) }
+    fun deletePayslip(id: String) =
+        runMutation("Payslip deleted.") { repo.deletePayslip(id) }
 }
