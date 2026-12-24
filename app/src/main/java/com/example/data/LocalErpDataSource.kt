@@ -44,6 +44,8 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
     private val chatFlow = MutableStateFlow<List<ChatMessage>>(emptyList())
     private val ticketsFlow = MutableStateFlow<List<ComplaintTicket>>(emptyList())
     private val payslipsFlow = MutableStateFlow<List<PayslipRecord>>(emptyList())
+    private val regularizationsFlow = MutableStateFlow<List<AttendanceRegularization>>(emptyList())
+    private val leaveRequestsFlow = MutableStateFlow<List<LeaveRequest>>(emptyList())
 
     init {
         loadFromDisk()
@@ -74,6 +76,8 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
     override fun observeChatMessages(): Flow<List<ChatMessage>> = chatFlow.asStateFlow()
     override fun observeComplaintTickets(): Flow<List<ComplaintTicket>> = ticketsFlow.asStateFlow()
     override fun observePayslips(): Flow<List<PayslipRecord>> = payslipsFlow.asStateFlow()
+    override fun observeRegularizations(): Flow<List<AttendanceRegularization>> = regularizationsFlow.asStateFlow()
+    override fun observeLeaveRequests(): Flow<List<LeaveRequest>> = leaveRequestsFlow.asStateFlow()
 
     override suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit> = runCatching {
         val cleanPhone = emergencyPhone.trim().take(30)
@@ -216,15 +220,17 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         lng: Double,
         distanceMeters: Long,
         geofenceOk: Boolean,
-        selfiePath: String
+        selfiePath: String,
+        shiftDutyHours: Double
     ): Result<Unit> = runCatching {
         val now = System.currentTimeMillis()
         val mins = ((now - log.punchInMs).coerceAtLeast(0L) / 60_000L)
+        val autoStatus = evaluateDutyStatus(mins, shiftDutyHours)
         attendanceFlow.value = attendanceFlow.value.map {
             if (it.id == log.id) it.copy(
                 punchOutMs = now,
                 durationMinutes = mins,
-                status = AttendanceStatus.COMPLETED.name,
+                status = autoStatus.name,
                 notes = notes,
                 punchOutLat = lat,
                 punchOutLng = lng,
@@ -571,6 +577,79 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         persistToDisk()
     }
 
+    override suspend fun submitRegularization(r: AttendanceRegularization): Result<Unit> = runCatching {
+        require(r.employeeName.isNotBlank() && r.dateKey.isNotBlank() && r.reason.isNotBlank()) { "Fill all required regularization fields." }
+        val now = if (r.createdAtMs > 0L) r.createdAtMs else System.currentTimeMillis()
+        regularizationsFlow.value = listOf(r.copy(id = newId(), status = ApprovalStatus.PENDING.name, createdAtMs = now)) + regularizationsFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun updateRegularizationStatus(
+        reg: AttendanceRegularization,
+        status: ApprovalStatus,
+        approvedBy: String,
+        note: String
+    ): Result<Unit> = runCatching {
+        regularizationsFlow.value = regularizationsFlow.value.map {
+            if (it.id == reg.id) it.copy(status = status.name, approvedBy = approvedBy, approverNote = note) else it
+        }
+        if (status == ApprovalStatus.APPROVED) {
+            val inMs = parseDateKeyTimeToMs(reg.dateKey, reg.requestedInTime)
+            var outMs = parseDateKeyTimeToMs(reg.dateKey, reg.requestedOutTime)
+            if (outMs <= inMs) outMs += 24L * 3_600_000L
+            val mins = ((outMs - inMs) / 60_000L).coerceAtLeast(0L)
+            val entry = AttendanceLog(
+                id = newId(),
+                employeeId = reg.employeeId,
+                employeeName = reg.employeeName,
+                departmentName = reg.departmentName,
+                designation = reg.designation,
+                branchId = reg.branchId,
+                branchName = reg.branchName,
+                shiftId = reg.shiftId,
+                shiftName = reg.shiftName.ifBlank { "General Shift" },
+                dateKey = reg.dateKey,
+                punchInMs = inMs,
+                punchOutMs = outMs,
+                durationMinutes = mins,
+                status = AttendanceStatus.PRESENT.name,
+                notes = "Regularized & approved by $approvedBy. ${reg.reason}"
+            )
+            attendanceFlow.value = listOf(entry) + attendanceFlow.value
+        }
+        persistToDisk()
+    }
+
+    override suspend fun deleteRegularization(id: String): Result<Unit> = runCatching {
+        regularizationsFlow.value = regularizationsFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun submitLeaveRequest(l: LeaveRequest): Result<Unit> = runCatching {
+        require(l.employeeName.isNotBlank() && l.fromDate.isNotBlank() && l.toDate.isNotBlank() && l.reason.isNotBlank()) { "Fill all required leave fields." }
+        val now = if (l.createdAtMs > 0L) l.createdAtMs else System.currentTimeMillis()
+        val days = countLeaveDays(l.fromDate, l.toDate).coerceIn(1L, 365L)
+        leaveRequestsFlow.value = listOf(l.copy(id = newId(), totalDays = days, status = ApprovalStatus.PENDING.name, createdAtMs = now)) + leaveRequestsFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun updateLeaveStatus(
+        id: String,
+        status: ApprovalStatus,
+        approvedBy: String,
+        note: String
+    ): Result<Unit> = runCatching {
+        leaveRequestsFlow.value = leaveRequestsFlow.value.map {
+            if (it.id == id) it.copy(status = status.name, approvedBy = approvedBy, approverNote = note) else it
+        }
+        persistToDisk()
+    }
+
+    override suspend fun deleteLeaveRequest(id: String): Result<Unit> = runCatching {
+        leaveRequestsFlow.value = leaveRequestsFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
     override suspend fun seedStarterSetup(): Result<Unit> = runCatching {
         val branchA = Branch(newId(), "HQ Industrial Campus", "HQ-01", "Plot 14, Sector 62", "Noida", "Rajesh Verma", "+919876543210", latitude = 28.6279, longitude = 77.3649, radiusMeters = 150L)
         val branchB = Branch(newId(), "West Logistics Hub", "WL-02", "NH-48 Logistics Park", "Gurugram", "Sunil Nair", "+919811223344", latitude = 28.4595, longitude = 77.0266, radiusMeters = 200L)
@@ -824,6 +903,29 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
                     put("generatedBy", it.generatedBy); put("generatedAtMs", it.generatedAtMs)
                 }
             }))
+            root.put("regularizations", JSONArray(regularizationsFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("employeeId", it.employeeId); put("employeeName", it.employeeName)
+                    put("departmentName", it.departmentName); put("designation", it.designation)
+                    put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("shiftId", it.shiftId); put("shiftName", it.shiftName); put("dateKey", it.dateKey)
+                    put("requestedInTime", it.requestedInTime); put("requestedOutTime", it.requestedOutTime)
+                    put("reason", it.reason); put("reportingManagerName", it.reportingManagerName)
+                    put("status", it.status); put("approvedBy", it.approvedBy); put("approverNote", it.approverNote)
+                    put("createdAtMs", it.createdAtMs)
+                }
+            }))
+            root.put("leaveRequests", JSONArray(leaveRequestsFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("employeeId", it.employeeId); put("employeeName", it.employeeName)
+                    put("departmentName", it.departmentName); put("designation", it.designation)
+                    put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("leaveType", it.leaveType); put("fromDate", it.fromDate); put("toDate", it.toDate)
+                    put("totalDays", it.totalDays); put("reason", it.reason); put("reportingManagerName", it.reportingManagerName)
+                    put("status", it.status); put("approvedBy", it.approvedBy); put("approverNote", it.approverNote)
+                    put("createdAtMs", it.createdAtMs)
+                }
+            }))
             storeFile.writeText(root.toString(), Charsets.UTF_8)
         }
     }
@@ -1000,6 +1102,33 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
                     professionalTax = o.optDouble("professionalTax", 0.0), tds = o.optDouble("tds", 0.0),
                     advanceDeduction = o.optDouble("advanceDeduction", 0.0), totalDeductions = o.optDouble("totalDeductions", 0.0),
                     netPay = o.optDouble("netPay", 0.0), generatedBy = o.optString("generatedBy"), generatedAtMs = o.optLong("generatedAtMs")
+                )
+            }
+            regularizationsFlow.value = root.optJSONArray("regularizations").mapObjects { o ->
+                AttendanceRegularization(
+                    id = o.optString("id"), employeeId = o.optString("employeeId"), employeeName = o.optString("employeeName"),
+                    departmentName = o.optString("departmentName"), designation = o.optString("designation"),
+                    branchId = o.optString("branchId"), branchName = o.optString("branchName"),
+                    shiftId = o.optString("shiftId"), shiftName = o.optString("shiftName", "General Shift"),
+                    dateKey = o.optString("dateKey"), requestedInTime = o.optString("requestedInTime", "09:00"),
+                    requestedOutTime = o.optString("requestedOutTime", "18:00"), reason = o.optString("reason"),
+                    reportingManagerName = o.optString("reportingManagerName"),
+                    status = o.optString("status", ApprovalStatus.PENDING.name),
+                    approvedBy = o.optString("approvedBy"), approverNote = o.optString("approverNote"),
+                    createdAtMs = o.optLong("createdAtMs")
+                )
+            }
+            leaveRequestsFlow.value = root.optJSONArray("leaveRequests").mapObjects { o ->
+                LeaveRequest(
+                    id = o.optString("id"), employeeId = o.optString("employeeId"), employeeName = o.optString("employeeName"),
+                    departmentName = o.optString("departmentName"), designation = o.optString("designation"),
+                    branchId = o.optString("branchId"), branchName = o.optString("branchName"),
+                    leaveType = o.optString("leaveType", "Casual Leave"), fromDate = o.optString("fromDate"),
+                    toDate = o.optString("toDate"), totalDays = o.optLong("totalDays", 1L),
+                    reason = o.optString("reason"), reportingManagerName = o.optString("reportingManagerName"),
+                    status = o.optString("status", ApprovalStatus.PENDING.name),
+                    approvedBy = o.optString("approvedBy"), approverNote = o.optString("approverNote"),
+                    createdAtMs = o.optLong("createdAtMs")
                 )
             }
         }

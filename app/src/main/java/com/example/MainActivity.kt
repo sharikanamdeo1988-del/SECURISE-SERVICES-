@@ -283,6 +283,8 @@ private fun ErpAppShell(
     val chatMessages by vm.chatMessages.collectAsStateWithLifecycle()
     val complaintTickets by vm.complaintTickets.collectAsStateWithLifecycle()
     val payslips by vm.payslips.collectAsStateWithLifecycle()
+    val regularizations by vm.regularizations.collectAsStateWithLifecycle()
+    val leaveRequests by vm.leaveRequests.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackMsg) {
@@ -295,6 +297,7 @@ private fun ErpAppShell(
 
     var currentScreen by rememberSaveable { mutableStateOf(ShellScreen.HOME) }
     var adminInitialTab by remember { mutableIntStateOf(0) }
+    var attendanceInitialTab by remember { mutableIntStateOf(0) }
     var showPanicDialog by remember { mutableStateOf(false) }
     var showRoleSheet by remember { mutableStateOf(false) }
     var showBranchMenu by remember { mutableStateOf(false) }
@@ -332,6 +335,11 @@ private fun ErpAppShell(
     val fChat = remember(chatMessages, effectiveBranchId) { if (effectiveBranchId.isBlank()) chatMessages else chatMessages.filter { it.branchId == effectiveBranchId || it.branchId.isBlank() } }
     val fTickets = remember(complaintTickets, effectiveBranchId) { if (effectiveBranchId.isBlank()) complaintTickets else complaintTickets.filter { it.branchId == effectiveBranchId } }
     val fPayslips = remember(payslips, effectiveBranchId) { if (effectiveBranchId.isBlank()) payslips else payslips.filter { it.branchId == effectiveBranchId } }
+    val fRegularizations = remember(regularizations, effectiveBranchId) { if (effectiveBranchId.isBlank()) regularizations else regularizations.filter { it.branchId == effectiveBranchId } }
+    val fLeaveRequests = remember(leaveRequests, effectiveBranchId) { if (effectiveBranchId.isBlank()) leaveRequests else leaveRequests.filter { it.branchId == effectiveBranchId } }
+    val approverManagers = remember(accessRoles, userDisplayName) {
+        (accessRoles.map { it.name }.filter { it.isNotBlank() } + listOf(userDisplayName)).distinct()
+    }
 
     val primaryNav = remember(appMode) {
         if (appMode == AppMode.ADMIN) {
@@ -343,7 +351,18 @@ private fun ErpAppShell(
 
     val navigateTarget: (ErpNavTarget) -> Unit = { target ->
         when (target) {
-            ErpNavTarget.ATTENDANCE -> currentScreen = ShellScreen.ATTENDANCE
+            ErpNavTarget.ATTENDANCE -> {
+                attendanceInitialTab = 0
+                currentScreen = ShellScreen.ATTENDANCE
+            }
+            ErpNavTarget.ATTENDANCE_CALENDAR -> {
+                attendanceInitialTab = 1
+                currentScreen = ShellScreen.ATTENDANCE
+            }
+            ErpNavTarget.ATTENDANCE_REQUESTS -> {
+                attendanceInitialTab = 2
+                currentScreen = ShellScreen.ATTENDANCE
+            }
             ErpNavTarget.PATROL -> currentScreen = ShellScreen.PATROL
             ErpNavTarget.SITE_VISITS -> currentScreen = ShellScreen.SITE_VISITS
             ErpNavTarget.APPROVALS -> currentScreen = ShellScreen.APPROVALS
@@ -374,10 +393,14 @@ private fun ErpAppShell(
                 when (currentScreen) {
                     ShellScreen.HOME -> HomeDashboardScreen(
                         orgName = orgName,
+                        userDisplayName = userDisplayName,
+                        useCloud = useCloud,
                         appMode = appMode,
                         activeRole = activeRole,
                         branches = branches,
                         attendance = fAttendance,
+                        regularizations = fRegularizations,
+                        leaveRequests = fLeaveRequests,
                         patrolLogs = fPatrolLogs,
                         siteVisits = fSiteVisits,
                         tankers = fTankers,
@@ -390,19 +413,28 @@ private fun ErpAppShell(
                         onSeedStarter = vm::seedStarterSetup,
                         onNavigate = navigateTarget,
                         onTriggerPanic = { showPanicDialog = true },
-                        onOpenRoleSwitcher = { showRoleSheet = true }
+                        onOpenRoleSwitcher = { showRoleSheet = true },
+                        onShowMessage = vm::showMessage
                     )
                     ShellScreen.ATTENDANCE -> AttendanceScreen(
+                        initialTab = attendanceInitialTab,
                         activeRole = activeRole,
                         branches = branches,
                         employees = fEmployees,
                         shifts = shifts,
                         logs = fAttendance,
+                        regularizations = fRegularizations,
+                        leaveRequests = fLeaveRequests,
+                        approverManagers = approverManagers,
                         onPunchIn = vm::punchIn,
                         onPunchOut = vm::punchOut,
                         onDeleteAttendance = vm::deleteAttendance,
                         onAddShift = vm::addShift,
                         onDeleteShift = vm::deleteShift,
+                        onSubmitRegularization = vm::submitRegularization,
+                        onDeleteRegularization = vm::deleteRegularization,
+                        onSubmitLeave = vm::submitLeaveRequest,
+                        onDeleteLeave = vm::deleteLeaveRequest,
                         onShowMessage = vm::showMessage
                     )
                     ShellScreen.PATROL -> PatrolScreen(
@@ -434,9 +466,13 @@ private fun ErpAppShell(
                         gatePasses = fPasses,
                         onboardingRecords = fOnboarding,
                         siteVisits = fSiteVisits,
+                        regularizations = fRegularizations,
+                        leaveRequests = fLeaveRequests,
                         onApproveGatePass = vm::updateGatePassStatus,
                         onApproveOnboarding = vm::updateOnboardingStatus,
-                        onApproveSiteVisit = vm::updateSiteVisitApproval
+                        onApproveSiteVisit = vm::updateSiteVisitApproval,
+                        onApproveRegularization = vm::updateRegularizationStatus,
+                        onApproveLeave = vm::updateLeaveStatus
                     )
                     ShellScreen.WATER -> WaterScreen(
                         activeRole = activeRole,

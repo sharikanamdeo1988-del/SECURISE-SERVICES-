@@ -112,6 +112,8 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
     override fun observeChatMessages(): Flow<List<ChatMessage>> = observeSubcollection("chatMessages", "sentAtMs", false)
     override fun observeComplaintTickets(): Flow<List<ComplaintTicket>> = observeSubcollection("complaintTickets", "createdAtMs", true)
     override fun observePayslips(): Flow<List<PayslipRecord>> = observeSubcollection("payslips", "generatedAtMs", true)
+    override fun observeRegularizations(): Flow<List<AttendanceRegularization>> = observeSubcollection("regularizations", "createdAtMs", true)
+    override fun observeLeaveRequests(): Flow<List<LeaveRequest>> = observeSubcollection("leaveRequests", "createdAtMs", true)
 
     private suspend fun safeWrite(
         op: OperationType,
@@ -351,16 +353,18 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
         lng: Double,
         distanceMeters: Long,
         geofenceOk: Boolean,
-        selfiePath: String
+        selfiePath: String,
+        shiftDutyHours: Double
     ): Result<Unit> =
         safeWrite(OperationType.UPDATE, "attendance/${log.id}") { uid ->
             val now = System.currentTimeMillis()
             val mins = ((now - log.punchInMs).coerceAtLeast(0L) / 60_000L)
+            val autoStatus = evaluateDutyStatus(mins, shiftDutyHours)
             userCol(uid, "attendance").document(log.id).update(
                 mapOf(
                     "punchOutMs" to now,
                     "durationMinutes" to mins,
-                    "status" to AttendanceStatus.COMPLETED.name,
+                    "status" to autoStatus.name,
                     "notes" to notes.trim().take(300),
                     "punchOutLat" to lat.coerceIn(-90.0, 90.0),
                     "punchOutLng" to lng.coerceIn(-180.0, 180.0),
@@ -972,6 +976,144 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
         }
 
     override suspend fun deletePayslip(id: String) = deleteDoc("payslips", id)
+
+    // --- Attendance Regularization Requests ---
+    override suspend fun submitRegularization(r: AttendanceRegularization): Result<Unit> =
+        safeWrite(OperationType.CREATE, "regularizations") { uid ->
+            require(r.employeeName.isNotBlank()) { "Employee name is required." }
+            require(r.dateKey.isNotBlank()) { "Date is required." }
+            require(r.reason.isNotBlank()) { "Reason is required." }
+            val now = if (r.createdAtMs > 0L) r.createdAtMs else System.currentTimeMillis()
+            userCol(uid, "regularizations").document().set(
+                mapOf(
+                    "employeeId" to r.employeeId.take(128),
+                    "employeeName" to r.employeeName.trim().take(120),
+                    "departmentName" to r.departmentName.trim().take(100),
+                    "designation" to r.designation.trim().take(100),
+                    "branchId" to r.branchId.take(128),
+                    "branchName" to r.branchName.take(120),
+                    "shiftId" to r.shiftId.take(128),
+                    "shiftName" to r.shiftName.trim().take(100).ifBlank { "General Shift" },
+                    "dateKey" to r.dateKey.trim().take(20),
+                    "requestedInTime" to r.requestedInTime.trim().take(20),
+                    "requestedOutTime" to r.requestedOutTime.trim().take(20),
+                    "reason" to r.reason.trim().take(400),
+                    "reportingManagerName" to r.reportingManagerName.trim().take(120),
+                    "status" to ApprovalStatus.PENDING.name,
+                    "approvedBy" to "",
+                    "approverNote" to "",
+                    "createdAtMs" to now,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    override suspend fun updateRegularizationStatus(
+        reg: AttendanceRegularization,
+        status: ApprovalStatus,
+        approvedBy: String,
+        note: String
+    ): Result<Unit> = safeWrite(OperationType.UPDATE, "regularizations/${reg.id}") { uid ->
+        val cleanApprover = approvedBy.trim().take(120)
+        val cleanNote = note.trim().take(300)
+        userCol(uid, "regularizations").document(reg.id).update(
+            mapOf(
+                "status" to status.name,
+                "approvedBy" to cleanApprover,
+                "approverNote" to cleanNote,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        if (status == ApprovalStatus.APPROVED) {
+            val inMs = parseDateKeyTimeToMs(reg.dateKey, reg.requestedInTime)
+            var outMs = parseDateKeyTimeToMs(reg.dateKey, reg.requestedOutTime)
+            if (outMs <= inMs) outMs += 24L * 3_600_000L
+            val mins = ((outMs - inMs) / 60_000L).coerceAtLeast(0L)
+            userCol(uid, "attendance").document().set(
+                mapOf(
+                    "employeeId" to reg.employeeId.take(128),
+                    "employeeName" to reg.employeeName.trim().take(120),
+                    "departmentName" to reg.departmentName.trim().take(100),
+                    "designation" to reg.designation.trim().take(100),
+                    "branchId" to reg.branchId.take(128),
+                    "branchName" to reg.branchName.take(120),
+                    "shiftId" to reg.shiftId.take(128),
+                    "shiftName" to reg.shiftName.trim().take(100).ifBlank { "General Shift" },
+                    "dateKey" to reg.dateKey.trim().take(20),
+                    "punchInMs" to inMs,
+                    "punchOutMs" to outMs,
+                    "durationMinutes" to mins,
+                    "status" to AttendanceStatus.PRESENT.name,
+                    "notes" to "Regularized & approved by $cleanApprover. ${reg.reason}".take(300),
+                    "punchInLat" to 0.0,
+                    "punchInLng" to 0.0,
+                    "punchInDistanceMeters" to -1L,
+                    "punchInGeofenceOk" to true,
+                    "punchInSelfiePath" to "",
+                    "punchOutLat" to 0.0,
+                    "punchOutLng" to 0.0,
+                    "punchOutDistanceMeters" to -1L,
+                    "punchOutGeofenceOk" to true,
+                    "punchOutSelfiePath" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    override suspend fun deleteRegularization(id: String) = deleteDoc("regularizations", id)
+
+    // --- Leave Requests ---
+    override suspend fun submitLeaveRequest(l: LeaveRequest): Result<Unit> =
+        safeWrite(OperationType.CREATE, "leaveRequests") { uid ->
+            require(l.employeeName.isNotBlank()) { "Employee name is required." }
+            require(l.fromDate.isNotBlank() && l.toDate.isNotBlank()) { "Select leave dates." }
+            require(l.reason.isNotBlank()) { "Leave reason is required." }
+            val now = if (l.createdAtMs > 0L) l.createdAtMs else System.currentTimeMillis()
+            val days = countLeaveDays(l.fromDate, l.toDate).coerceIn(1L, 365L)
+            userCol(uid, "leaveRequests").document().set(
+                mapOf(
+                    "employeeId" to l.employeeId.take(128),
+                    "employeeName" to l.employeeName.trim().take(120),
+                    "departmentName" to l.departmentName.trim().take(100),
+                    "designation" to l.designation.trim().take(100),
+                    "branchId" to l.branchId.take(128),
+                    "branchName" to l.branchName.take(120),
+                    "leaveType" to l.leaveType.trim().take(60).ifBlank { "Casual Leave" },
+                    "fromDate" to l.fromDate.trim().take(20),
+                    "toDate" to l.toDate.trim().take(20),
+                    "totalDays" to days,
+                    "reason" to l.reason.trim().take(400),
+                    "reportingManagerName" to l.reportingManagerName.trim().take(120),
+                    "status" to ApprovalStatus.PENDING.name,
+                    "approvedBy" to "",
+                    "approverNote" to "",
+                    "createdAtMs" to now,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    override suspend fun updateLeaveStatus(
+        id: String,
+        status: ApprovalStatus,
+        approvedBy: String,
+        note: String
+    ): Result<Unit> = safeWrite(OperationType.UPDATE, "leaveRequests/$id") { uid ->
+        userCol(uid, "leaveRequests").document(id).update(
+            mapOf(
+                "status" to status.name,
+                "approvedBy" to approvedBy.trim().take(120),
+                "approverNote" to note.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    override suspend fun deleteLeaveRequest(id: String) = deleteDoc("leaveRequests", id)
 
     // --- Optional Starter Setup (only when user taps "Load Starter Setup") ---
     override suspend fun seedStarterSetup(): Result<Unit> = safeWrite(OperationType.WRITE, "starterSeed") { uid ->

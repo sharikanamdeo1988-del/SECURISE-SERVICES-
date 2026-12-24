@@ -45,6 +45,8 @@ enum class AttendanceStatus(val label: String) {
     ON_DUTY("On Duty"),
     PRESENT("Present"),
     LATE("Late"),
+    HALF_DAY("Half Day"),
+    SHORT_DUTY("Short Duty"),
     COMPLETED("Completed");
 
     companion object {
@@ -726,3 +728,95 @@ fun amountInWordsIndian(amount: Double): String {
     }.trim()
     return "${convert(rupees)} Rupees Only"
 }
+
+@Keep
+@IgnoreExtraProperties
+data class AttendanceRegularization(
+    @DocumentId val id: String = "",
+    val employeeId: String = "",
+    val employeeName: String = "",
+    val departmentName: String = "",
+    val designation: String = "",
+    val branchId: String = "",
+    val branchName: String = "",
+    val shiftId: String = "",
+    val shiftName: String = "General Shift",
+    val dateKey: String = "",
+    val requestedInTime: String = "09:00",
+    val requestedOutTime: String = "18:00",
+    val reason: String = "",
+    val reportingManagerName: String = "",
+    val status: String = ApprovalStatus.PENDING.name,
+    val approvedBy: String = "",
+    val approverNote: String = "",
+    val createdAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LeaveRequest(
+    @DocumentId val id: String = "",
+    val employeeId: String = "",
+    val employeeName: String = "",
+    val departmentName: String = "",
+    val designation: String = "",
+    val branchId: String = "",
+    val branchName: String = "",
+    val leaveType: String = "Casual Leave",
+    val fromDate: String = "",
+    val toDate: String = "",
+    val totalDays: Long = 1L,
+    val reason: String = "",
+    val reportingManagerName: String = "",
+    val status: String = ApprovalStatus.PENDING.name,
+    val approvedBy: String = "",
+    val approverNote: String = "",
+    val createdAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+fun evaluateDutyStatus(workedMinutes: Long, shiftDutyHours: Double): AttendanceStatus {
+    val targetMins = (shiftDutyHours.coerceAtLeast(1.0) * 60.0)
+    return when {
+        workedMinutes >= targetMins * 0.90 -> AttendanceStatus.PRESENT
+        workedMinutes >= targetMins * 0.45 -> AttendanceStatus.HALF_DAY
+        else -> AttendanceStatus.SHORT_DUTY
+    }
+}
+
+fun parseDateKeyTimeToMs(dateKey: String, hhMm: String): Long {
+    val dParts = dateKey.trim().split("-")
+    val tParts = hhMm.trim().split(":")
+    val cal = java.util.Calendar.getInstance()
+    if (dParts.size == 3) {
+        val y = dParts[0].toIntOrNull() ?: cal.get(java.util.Calendar.YEAR)
+        val m = (dParts[1].toIntOrNull() ?: 1).coerceIn(1, 12) - 1
+        val d = (dParts[2].toIntOrNull() ?: 1).coerceIn(1, 31)
+        cal.set(java.util.Calendar.YEAR, y)
+        cal.set(java.util.Calendar.MONTH, m)
+        cal.set(java.util.Calendar.DAY_OF_MONTH, d)
+    }
+    val h = tParts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 9
+    val min = tParts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+    cal.set(java.util.Calendar.HOUR_OF_DAY, h)
+    cal.set(java.util.Calendar.MINUTE, min)
+    cal.set(java.util.Calendar.SECOND, 0)
+    cal.set(java.util.Calendar.MILLISECOND, 0)
+    return cal.timeInMillis
+}
+
+fun countLeaveDays(fromDate: String, toDate: String): Long {
+    val fromMs = parseDateKeyTimeToMs(fromDate, "00:00")
+    val toMs = parseDateKeyTimeToMs(toDate, "00:00")
+    if (toMs < fromMs) return 1L
+    return ((toMs - fromMs) / 86_400_000L) + 1L
+}
+
+fun dateKeyMatchesRange(dateKey: String, fromDate: String, toDate: String): Boolean {
+    if (dateKey.isBlank() || fromDate.isBlank() || toDate.isBlank()) return false
+    return dateKey >= fromDate && dateKey <= toDate
+}
+

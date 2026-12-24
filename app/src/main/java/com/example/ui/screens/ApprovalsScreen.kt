@@ -12,12 +12,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.BeachAccess
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.EditCalendar
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Route
@@ -30,7 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +50,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.ActiveSessionRole
 import com.example.data.ApprovalStatus
+import com.example.data.AttendanceRegularization
 import com.example.data.GatePass
+import com.example.data.LeaveRequest
 import com.example.data.OnboardingRecord
 import com.example.data.OnboardingStatus
 import com.example.data.SiteVisit
@@ -76,6 +81,8 @@ private sealed class RejectTarget {
     data class GatePassTarget(val pass: GatePass) : RejectTarget()
     data class OnboardingTarget(val record: OnboardingRecord) : RejectTarget()
     data class SiteVisitTarget(val visit: SiteVisit) : RejectTarget()
+    data class RegularizationTarget(val reg: AttendanceRegularization) : RejectTarget()
+    data class LeaveTarget(val leave: LeaveRequest) : RejectTarget()
 }
 
 @Composable
@@ -85,9 +92,13 @@ fun ApprovalsScreen(
     gatePasses: List<GatePass>,
     onboardingRecords: List<OnboardingRecord>,
     siteVisits: List<SiteVisit>,
+    regularizations: List<AttendanceRegularization>,
+    leaveRequests: List<LeaveRequest>,
     onApproveGatePass: (id: String, status: ApprovalStatus, note: String) -> Unit,
     onApproveOnboarding: (record: OnboardingRecord, status: OnboardingStatus, approvedBy: String, remarks: String) -> Unit,
-    onApproveSiteVisit: (id: String, status: ApprovalStatus, approvedBy: String, note: String) -> Unit
+    onApproveSiteVisit: (id: String, status: ApprovalStatus, approvedBy: String, note: String) -> Unit,
+    onApproveRegularization: (reg: AttendanceRegularization, status: ApprovalStatus, approvedBy: String, note: String) -> Unit,
+    onApproveLeave: (id: String, status: ApprovalStatus, approvedBy: String, note: String) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var pendingOnly by remember { mutableStateOf(true) }
@@ -99,21 +110,38 @@ fun ApprovalsScreen(
     val pendingVisits = siteVisits.count {
         it.visitStatus == VisitStatus.COMPLETED.name && it.approvalStatus == ApprovalStatus.PENDING.name
     }
+    val pendingRegs = regularizations.count { it.status == ApprovalStatus.PENDING.name }
+    val pendingLeaves = leaveRequests.count { it.status == ApprovalStatus.PENDING.name }
 
     val shownPasses = if (pendingOnly) gatePasses.filter { it.approvalStatus == ApprovalStatus.PENDING.name } else gatePasses
     val shownOnboarding = if (pendingOnly) onboardingRecords.filter { it.status == OnboardingStatus.PENDING_APPROVAL.name } else onboardingRecords
     val shownVisits = if (pendingOnly) {
         siteVisits.filter { it.visitStatus == VisitStatus.COMPLETED.name && it.approvalStatus == ApprovalStatus.PENDING.name }
     } else siteVisits
+    val shownRegs = if (pendingOnly) regularizations.filter { it.status == ApprovalStatus.PENDING.name } else regularizations
+    val shownLeaves = if (pendingOnly) leaveRequests.filter { it.status == ApprovalStatus.PENDING.name } else leaveRequests
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            KpiTile("Passes", pendingPasses.toString(), Icons.Outlined.Shield, AmberWarning, AmberSoft, Modifier.weight(1f)) { selectedTab = 0 }
-            KpiTile("Onboarding", pendingOnboarding.toString(), Icons.Outlined.Badge, SapphirePrimary, SapphireSoft, Modifier.weight(1f)) { selectedTab = 1 }
-            KpiTile("Site Visits", pendingVisits.toString(), Icons.Outlined.Route, TealWater, TealSoft, Modifier.weight(1f)) { selectedTab = 2 }
+            item {
+                KpiTile("Passes", pendingPasses.toString(), Icons.Outlined.Shield, AmberWarning, AmberSoft, Modifier.width(108.dp)) { selectedTab = 0 }
+            }
+            item {
+                KpiTile("Joining", pendingOnboarding.toString(), Icons.Outlined.Badge, SapphirePrimary, SapphireSoft, Modifier.width(108.dp)) { selectedTab = 1 }
+            }
+            item {
+                KpiTile("Visits", pendingVisits.toString(), Icons.Outlined.Route, TealWater, TealSoft, Modifier.width(108.dp)) { selectedTab = 2 }
+            }
+            item {
+                KpiTile("Reg Req", pendingRegs.toString(), Icons.Outlined.EditCalendar, SapphirePrimary, SapphireSoft, Modifier.width(108.dp)) { selectedTab = 3 }
+            }
+            item {
+                KpiTile("Leaves", pendingLeaves.toString(), Icons.Outlined.BeachAccess, EmeraldSuccess, EmeraldSoft, Modifier.width(108.dp)) { selectedTab = 4 }
+            }
         }
 
         if (!canApprove) {
@@ -125,7 +153,7 @@ fun ApprovalsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Outlined.Lock, contentDescription = null, tint = AmberWarning)
                     Text(
-                        "Approvals are restricted to authorised roles (Super Admin / Branch Manager). Current role: ${activeRole.role.label}.",
+                        "Approvals are restricted to authorised roles (Super Admin / Reporting Manager). Current role: ${activeRole.role.label}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SlateNavy900
                     )
@@ -134,10 +162,12 @@ fun ApprovalsScreen(
             Spacer(Modifier.height(8.dp))
         }
 
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
+        ScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Gate ($pendingPasses)") })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Joining ($pendingOnboarding)") })
             Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Visits ($pendingVisits)") })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Reg ($pendingRegs)") })
+            Tab(selected = selectedTab == 4, onClick = { selectedTab = 4 }, text = { Text("Leave ($pendingLeaves)") })
         }
 
         LazyColumn(
@@ -275,6 +305,88 @@ fun ApprovalsScreen(
                         }
                     }
                 }
+
+                3 -> {
+                    item { SectionHeader("Attendance Regularization", "Approving automatically marks employee Present") }
+                    if (shownRegs.isEmpty()) {
+                        item {
+                            EmptyStatePanel(Icons.Outlined.EditCalendar, "No regularization requests", "Attendance regularization requests from employees appear here for Reporting Manager approval.")
+                        }
+                    } else {
+                        items(shownRegs, key = { it.id }) { rg ->
+                            ErpCard {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${rg.employeeName} · ${rg.dateKey}", style = MaterialTheme.typography.titleMedium, color = SlateNavy900)
+                                        Text(
+                                            "${rg.shiftName} (${rg.requestedInTime} – ${rg.requestedOutTime}) · ${rg.branchName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SapphirePrimary
+                                        )
+                                        Text("Reason: ${rg.reason}", style = MaterialTheme.typography.bodySmall, color = SlateNavy900)
+                                        if (rg.reportingManagerName.isNotBlank()) {
+                                            Text("Reporting Mgr: ${rg.reportingManagerName}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                                        }
+                                    }
+                                    StatusPill(
+                                        text = ApprovalStatus.fromRaw(rg.status).label,
+                                        color = approvalColor(rg.status),
+                                        background = approvalBg(rg.status)
+                                    )
+                                }
+                                if (canApprove && rg.status == ApprovalStatus.PENDING.name) {
+                                    Spacer(Modifier.height(10.dp))
+                                    ApprovalButtonRow(
+                                        onApprove = { onApproveRegularization(rg, ApprovalStatus.APPROVED, approverName, "Attendance regularized & marked Present") },
+                                        onDecline = { rejectTarget = RejectTarget.RegularizationTarget(rg) },
+                                        approveTag = "approve_reg_${rg.id}"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                4 -> {
+                    item { SectionHeader("Leave Request Approvals", "Approved leaves reflect on the Attendance Calendar") }
+                    if (shownLeaves.isEmpty()) {
+                        item {
+                            EmptyStatePanel(Icons.Outlined.BeachAccess, "No leave requests", "Employee leave applications appear here for Reporting Manager approval.")
+                        }
+                    } else {
+                        items(shownLeaves, key = { it.id }) { lv ->
+                            ErpCard {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${lv.employeeName} · ${lv.leaveType}", style = MaterialTheme.typography.titleMedium, color = SlateNavy900)
+                                        Text(
+                                            "${lv.fromDate} → ${lv.toDate} (${lv.totalDays} day${if (lv.totalDays > 1L) "s" else ""}) · ${lv.branchName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TealWater
+                                        )
+                                        Text("Reason: ${lv.reason}", style = MaterialTheme.typography.bodySmall, color = SlateNavy900)
+                                        if (lv.reportingManagerName.isNotBlank()) {
+                                            Text("Reporting Mgr: ${lv.reportingManagerName}", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                                        }
+                                    }
+                                    StatusPill(
+                                        text = ApprovalStatus.fromRaw(lv.status).label,
+                                        color = approvalColor(lv.status),
+                                        background = approvalBg(lv.status)
+                                    )
+                                }
+                                if (canApprove && lv.status == ApprovalStatus.PENDING.name) {
+                                    Spacer(Modifier.height(10.dp))
+                                    ApprovalButtonRow(
+                                        onApprove = { onApproveLeave(lv.id, ApprovalStatus.APPROVED, approverName, "Leave approved") },
+                                        onDecline = { rejectTarget = RejectTarget.LeaveTarget(lv) },
+                                        approveTag = "approve_lv_${lv.id}"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -301,6 +413,8 @@ fun ApprovalsScreen(
                             is RejectTarget.GatePassTarget -> onApproveGatePass(target.pass.id, ApprovalStatus.DECLINED, reason)
                             is RejectTarget.OnboardingTarget -> onApproveOnboarding(target.record, OnboardingStatus.REJECTED, approverName, reason)
                             is RejectTarget.SiteVisitTarget -> onApproveSiteVisit(target.visit.id, ApprovalStatus.DECLINED, approverName, reason)
+                            is RejectTarget.RegularizationTarget -> onApproveRegularization(target.reg, ApprovalStatus.DECLINED, approverName, reason)
+                            is RejectTarget.LeaveTarget -> onApproveLeave(target.leave.id, ApprovalStatus.DECLINED, approverName, reason)
                         }
                         rejectTarget = null
                     },

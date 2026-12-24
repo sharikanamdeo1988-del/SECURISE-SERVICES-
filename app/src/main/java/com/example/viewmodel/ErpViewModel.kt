@@ -7,6 +7,7 @@ import com.example.data.AccessRole
 import com.example.data.ActiveSessionRole
 import com.example.data.AppMode
 import com.example.data.AttendanceLog
+import com.example.data.AttendanceRegularization
 import com.example.data.AttendanceStatus
 import com.example.data.Branch
 import com.example.data.ChatMessage
@@ -17,6 +18,7 @@ import com.example.data.Designation
 import com.example.data.Employee
 import com.example.data.ErpDataSource
 import com.example.data.GatePass
+import com.example.data.LeaveRequest
 import com.example.data.OnboardingRecord
 import com.example.data.OnboardingStatus
 import com.example.data.OrgSettings
@@ -96,6 +98,8 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
     val chatMessages: StateFlow<List<ChatMessage>> = repo.observeChatMessages().safeState(emptyList())
     val complaintTickets: StateFlow<List<ComplaintTicket>> = repo.observeComplaintTickets().safeState(emptyList())
     val payslips: StateFlow<List<PayslipRecord>> = repo.observePayslips().safeState(emptyList())
+    val regularizations: StateFlow<List<AttendanceRegularization>> = repo.observeRegularizations().safeState(emptyList())
+    val leaveRequests: StateFlow<List<LeaveRequest>> = repo.observeLeaveRequests().safeState(emptyList())
 
     fun clearMessage() { _message.value = null }
     fun showMessage(text: String) { _message.value = text }
@@ -202,8 +206,12 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
         distanceMeters: Long = -1L,
         geofenceOk: Boolean = true,
         selfiePath: String = ""
-    ) = runMutation("Punched out: ${log.employeeName}") {
-        repo.punchOut(log, notes, lat, lng, distanceMeters, geofenceOk, selfiePath)
+    ) = runMutation("Punched out & duty evaluated: ${log.employeeName}") {
+        val dutyHrs = shifts.value.firstOrNull {
+            (log.shiftId.isNotBlank() && it.id == log.shiftId) ||
+                it.name.equals(log.shiftName, ignoreCase = true)
+        }?.dutyHours ?: 8.0
+        repo.punchOut(log, notes, lat, lng, distanceMeters, geofenceOk, selfiePath, dutyHrs)
     }
 
     fun deleteAttendance(id: String) = runMutation("Attendance record deleted.") { repo.deleteAttendance(id) }
@@ -320,4 +328,25 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
         runMutation("${list.size} payslip(s) auto-generated.") { repo.savePayslipsBatch(list) }
     fun deletePayslip(id: String) =
         runMutation("Payslip deleted.") { repo.deletePayslip(id) }
+
+    fun submitRegularization(r: AttendanceRegularization) =
+        runMutation("Regularization request sent to ${r.reportingManagerName.ifBlank { "Manager" }}.") {
+            repo.submitRegularization(r)
+        }
+    fun updateRegularizationStatus(reg: AttendanceRegularization, status: ApprovalStatus, approvedBy: String, note: String = "") =
+        runMutation(
+            if (status == ApprovalStatus.APPROVED) "Regularization approved & attendance marked Present!"
+            else "Regularization declined."
+        ) { repo.updateRegularizationStatus(reg, status, approvedBy, note) }
+    fun deleteRegularization(id: String) =
+        runMutation("Regularization deleted.") { repo.deleteRegularization(id) }
+
+    fun submitLeaveRequest(l: LeaveRequest) =
+        runMutation("Leave request sent to ${l.reportingManagerName.ifBlank { "Manager" }}.") {
+            repo.submitLeaveRequest(l)
+        }
+    fun updateLeaveStatus(id: String, status: ApprovalStatus, approvedBy: String, note: String = "") =
+        runMutation("Leave request marked ${status.label}.") { repo.updateLeaveStatus(id, status, approvedBy, note) }
+    fun deleteLeaveRequest(id: String) =
+        runMutation("Leave request deleted.") { repo.deleteLeaveRequest(id) }
 }

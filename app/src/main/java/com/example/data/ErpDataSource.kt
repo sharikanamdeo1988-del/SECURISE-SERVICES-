@@ -26,6 +26,8 @@ interface ErpDataSource {
     fun observeChatMessages(): Flow<List<ChatMessage>>
     fun observeComplaintTickets(): Flow<List<ComplaintTicket>>
     fun observePayslips(): Flow<List<PayslipRecord>>
+    fun observeRegularizations(): Flow<List<AttendanceRegularization>>
+    fun observeLeaveRequests(): Flow<List<LeaveRequest>>
 
     suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit>
     suspend fun addDepartment(d: Department): Result<Unit>
@@ -65,7 +67,8 @@ interface ErpDataSource {
         lng: Double = 0.0,
         distanceMeters: Long = -1L,
         geofenceOk: Boolean = true,
-        selfiePath: String = ""
+        selfiePath: String = "",
+        shiftDutyHours: Double = 8.0
     ): Result<Unit>
     suspend fun deleteAttendance(id: String): Result<Unit>
     suspend fun addPatrolArea(a: PatrolArea): Result<Unit>
@@ -138,5 +141,21 @@ interface ErpDataSource {
     suspend fun savePayslip(p: PayslipRecord): Result<Unit>
     suspend fun savePayslipsBatch(list: List<PayslipRecord>): Result<Unit>
     suspend fun deletePayslip(id: String): Result<Unit>
+    suspend fun submitRegularization(r: AttendanceRegularization): Result<Unit>
+    suspend fun updateRegularizationStatus(
+        reg: AttendanceRegularization,
+        status: ApprovalStatus,
+        approvedBy: String,
+        note: String = ""
+    ): Result<Unit>
+    suspend fun deleteRegularization(id: String): Result<Unit>
+    suspend fun submitLeaveRequest(l: LeaveRequest): Result<Unit>
+    suspend fun updateLeaveStatus(
+        id: String,
+        status: ApprovalStatus,
+        approvedBy: String,
+        note: String = ""
+    ): Result<Unit>
+    suspend fun deleteLeaveRequest(id: String): Result<Unit>
     suspend fun seedStarterSetup(): Result<Unit>
 }

@@ -114,7 +114,7 @@ service cloud.firestore {
              isNonNegNum(d.punchInMs) &&
              isNonNegNum(d.punchOutMs) &&
              isNonNegNum(d.durationMinutes) &&
-             d.status in ['ON_DUTY', 'PRESENT', 'LATE', 'COMPLETED'] &&
+             d.status in ['ON_DUTY', 'PRESENT', 'LATE', 'HALF_DAY', 'SHORT_DUTY', 'COMPLETED'] &&
              isOptStr(d, 'notes', 300) &&
              isOptNumRange(d, 'punchInLat', -90, 90) &&
              isOptNumRange(d, 'punchInLng', -180, 180) &&
@@ -395,6 +395,47 @@ service cloud.firestore {
              isNonNegNum(d.netPay) &&
              isOptStr(d, 'generatedBy', 120) &&
              isNonNegNum(d.generatedAtMs) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidRegularization(d) {
+      return isStr(d.employeeId, 128) &&
+             isStr(d.employeeName, 120) && d.employeeName.size() >= 1 &&
+             isOptStr(d, 'departmentName', 100) &&
+             isOptStr(d, 'designation', 100) &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isOptStr(d, 'shiftId', 128) &&
+             isStr(d.shiftName, 100) &&
+             isStr(d.dateKey, 20) && d.dateKey.size() >= 8 &&
+             isStr(d.requestedInTime, 20) &&
+             isStr(d.requestedOutTime, 20) &&
+             isStr(d.reason, 400) && d.reason.size() >= 1 &&
+             isOptStr(d, 'reportingManagerName', 120) &&
+             d.status in ['PENDING', 'APPROVED', 'DECLINED'] &&
+             isOptStr(d, 'approvedBy', 120) &&
+             isOptStr(d, 'approverNote', 300) &&
+             isNonNegNum(d.createdAtMs) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidLeaveRequest(d) {
+      return isStr(d.employeeId, 128) &&
+             isStr(d.employeeName, 120) && d.employeeName.size() >= 1 &&
+             isOptStr(d, 'departmentName', 100) &&
+             isOptStr(d, 'designation', 100) &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.leaveType, 60) && d.leaveType.size() >= 1 &&
+             isStr(d.fromDate, 20) && d.fromDate.size() >= 8 &&
+             isStr(d.toDate, 20) && d.toDate.size() >= 8 &&
+             isNonNegNum(d.totalDays) && d.totalDays >= 1 && d.totalDays <= 365 &&
+             isStr(d.reason, 400) && d.reason.size() >= 1 &&
+             isOptStr(d, 'reportingManagerName', 120) &&
+             d.status in ['PENDING', 'APPROVED', 'DECLINED'] &&
+             isOptStr(d, 'approvedBy', 120) &&
+             isOptStr(d, 'approverNote', 300) &&
+             isNonNegNum(d.createdAtMs) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
@@ -711,6 +752,34 @@ service cloud.firestore {
                          isValidPayslip(incoming());
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(payslipId);
+      }
+
+      match /regularizations/{regId} {
+        allow get: if isOwner(userId) && isValidId(regId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(regId) &&
+                         incoming().keys().hasAll(['employeeId', 'employeeName', 'branchId', 'branchName', 'shiftName', 'dateKey', 'requestedInTime', 'requestedOutTime', 'reason', 'status', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeId', 'employeeName', 'departmentName', 'designation', 'branchId', 'branchName', 'shiftId', 'shiftName', 'dateKey', 'requestedInTime', 'requestedOutTime', 'reason', 'reportingManagerName', 'status', 'approvedBy', 'approverNote', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidRegularization(incoming());
+        allow update: if isOwner(userId) && isValidId(regId) &&
+                         isValidRegularization(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'approverNote', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(regId);
+      }
+
+      match /leaveRequests/{leaveId} {
+        allow get: if isOwner(userId) && isValidId(leaveId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(leaveId) &&
+                         incoming().keys().hasAll(['employeeId', 'employeeName', 'branchId', 'branchName', 'leaveType', 'fromDate', 'toDate', 'totalDays', 'reason', 'status', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeId', 'employeeName', 'departmentName', 'designation', 'branchId', 'branchName', 'leaveType', 'fromDate', 'toDate', 'totalDays', 'reason', 'reportingManagerName', 'status', 'approvedBy', 'approverNote', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidLeaveRequest(incoming());
+        allow update: if isOwner(userId) && isValidId(leaveId) &&
+                         isValidLeaveRequest(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'approverNote', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(leaveId);
       }
     }
   }
