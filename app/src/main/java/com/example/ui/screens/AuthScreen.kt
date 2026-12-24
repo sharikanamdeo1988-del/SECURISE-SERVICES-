@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Nightlight
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.WaterDrop
@@ -33,6 +34,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
@@ -70,22 +73,33 @@ import com.example.ui.theme.SlateNavy900
 import com.example.ui.theme.SurfaceWhite
 
 @Composable
-fun AuthScreen(onAuthSuccess: () -> Unit) {
+fun AuthScreen(
+    onAuthSuccess: () -> Unit,
+    onContinueOffline: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val isPlaceholderConfig = remember(context) {
+        runCatching {
+            context.getString(R.string.default_web_client_id).startsWith("000000000000-placeholder")
+        }.getOrDefault(false)
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
-            scope = scope
-        )
+        if (!isPlaceholderConfig) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
     Box(
@@ -100,23 +114,23 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 .fillMaxWidth()
                 .widthIn(max = 480.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Brand Hero Banner
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(Brush.linearGradient(listOf(SlateNavy900, SlateNavy800, SapphirePrimary)))
-                    .padding(24.dp)
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
                         modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(Color.White.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -124,35 +138,35 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                             Icons.Outlined.Security,
                             contentDescription = stringResource(R.string.cd_brand_mark),
                             tint = Color.White,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                     Text(
                         stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.displaySmall,
+                        style = MaterialTheme.typography.headlineSmall,
                         color = Color.White
                     )
                     Text(
                         stringResource(R.string.brand_tagline),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.85f)
                     )
                 }
             }
 
-            // Modules Grid Preview
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    FeatureBadge(Icons.Outlined.FactCheck, "Multi-Shift Punch", Modifier.weight(1f))
-                    FeatureBadge(Icons.Outlined.Nightlight, "Night Patrolling", Modifier.weight(1f))
+            // Crisp non-truncating module badges
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    FeatureBadge(Icons.Outlined.FactCheck, "Shift Punch", Modifier.weight(1f))
+                    FeatureBadge(Icons.Outlined.Nightlight, "Night Patrol", Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    FeatureBadge(Icons.Outlined.WaterDrop, "Tankers & Motors", Modifier.weight(1f))
-                    FeatureBadge(Icons.Outlined.DirectionsCar, "Gate & Plate OCR", Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    FeatureBadge(Icons.Outlined.WaterDrop, "Tanker Logs", Modifier.weight(1f))
+                    FeatureBadge(Icons.Outlined.DirectionsCar, "Gate & OCR", Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    FeatureBadge(Icons.Outlined.Badge, "Onboarding & ID", Modifier.weight(1f))
-                    FeatureBadge(Icons.Outlined.PictureAsPdf, "PDF & Excel Export", Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    FeatureBadge(Icons.Outlined.Badge, "ID & Docs", Modifier.weight(1f))
+                    FeatureBadge(Icons.Outlined.PictureAsPdf, "PDF / Excel", Modifier.weight(1f))
                 }
             }
 
@@ -163,8 +177,8 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -174,7 +188,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                     )
                     Text(
                         stringResource(R.string.auth_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = SlateMuted,
                         textAlign = TextAlign.Center
                     )
@@ -189,6 +203,19 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                                 errorMessage.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CrimsonAlert,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    } else if (isPlaceholderConfig) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SapphireSoft,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "This APK was built without Google Cloud credentials. Tap Continue Offline to use all ERP features on this device immediately.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SapphirePrimary,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
@@ -218,12 +245,12 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .height(48.dp)
                             .testTag("google_sign_in_button")
                     ) {
                         if (isLoading) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(20.dp),
                                 color = Color.White,
                                 strokeWidth = 2.dp
                             )
@@ -237,9 +264,29 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         }
                     }
 
+                    OutlinedButton(
+                        onClick = onContinueOffline,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("continue_offline_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.PhoneAndroid,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Continue Offline (This Device)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
                     Text(
                         stringResource(R.string.auth_security_note),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = SlateMuted,
                         textAlign = TextAlign.Center
                     )
@@ -258,24 +305,25 @@ private fun FeatureBadge(icon: ImageVector, label: String, modifier: Modifier = 
         border = BorderStroke(1.dp, BorderHairline)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(7.dp))
                     .background(SapphireSoft),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = SapphirePrimary, modifier = Modifier.size(16.dp))
+                Icon(icon, contentDescription = null, tint = SapphirePrimary, modifier = Modifier.size(15.dp))
             }
             Text(
                 label,
                 style = MaterialTheme.typography.labelMedium,
                 color = SlateNavy900,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

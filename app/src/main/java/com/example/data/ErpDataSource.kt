@@ -1,0 +1,79 @@
+package com.example.data
+
+import kotlinx.coroutines.flow.Flow
+
+interface ErpDataSource {
+    fun observeOrgSettings(): Flow<OrgSettings?>
+    fun observeBranches(): Flow<List<Branch>>
+    fun observeAccessRoles(): Flow<List<AccessRole>>
+    fun observeEmployees(): Flow<List<Employee>>
+    fun observeShifts(): Flow<List<WorkShift>>
+    fun observeAttendance(): Flow<List<AttendanceLog>>
+    fun observePatrolAreas(): Flow<List<PatrolArea>>
+    fun observePatrolLogs(): Flow<List<PatrolLog>>
+    fun observeTankers(): Flow<List<TankerLog>>
+    fun observeWaterLogs(): Flow<List<WaterMotorLog>>
+    fun observeWaterSchedules(): Flow<List<WaterSchedule>>
+    fun observeGatePasses(): Flow<List<GatePass>>
+    fun observeVehicles(): Flow<List<RegisteredVehicle>>
+    fun observeOnboarding(): Flow<List<OnboardingRecord>>
+    fun observePanicAlerts(): Flow<List<PanicAlert>>
+
+    suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit>
+    suspend fun addBranch(b: Branch): Result<Unit>
+    suspend fun deleteBranch(id: String): Result<Unit>
+    suspend fun addAccessRole(r: AccessRole): Result<Unit>
+    suspend fun updateAccessRolePermission(id: String, permission: AccessPermission): Result<Unit>
+    suspend fun deleteAccessRole(id: String): Result<Unit>
+    suspend fun addEmployee(e: Employee): Result<Unit>
+    suspend fun deleteEmployee(id: String): Result<Unit>
+    suspend fun addShift(s: WorkShift): Result<Unit>
+    suspend fun deleteShift(id: String): Result<Unit>
+    suspend fun punchIn(
+        employeeId: String,
+        employeeName: String,
+        branchId: String,
+        branchName: String,
+        shiftId: String,
+        shiftName: String,
+        notes: String = "",
+        status: AttendanceStatus = AttendanceStatus.ON_DUTY
+    ): Result<Unit>
+    suspend fun punchOut(log: AttendanceLog, notes: String = log.notes): Result<Unit>
+    suspend fun deleteAttendance(id: String): Result<Unit>
+    suspend fun addPatrolArea(a: PatrolArea): Result<Unit>
+    suspend fun deletePatrolArea(id: String): Result<Unit>
+    suspend fun logPatrolCheckIn(p: PatrolLog): Result<Unit>
+    suspend fun deletePatrolLog(id: String): Result<Unit>
+    suspend fun addTankerLog(t: TankerLog): Result<Unit>
+    suspend fun markTankerTimeOut(id: String): Result<Unit>
+    suspend fun deleteTanker(id: String): Result<Unit>
+    suspend fun addWaterMotorLog(w: WaterMotorLog): Result<Unit>
+    suspend fun stopMotor(log: WaterMotorLog): Result<Unit>
+    suspend fun deleteWaterLog(id: String): Result<Unit>
+    suspend fun addWaterSchedule(s: WaterSchedule): Result<Unit>
+    suspend fun toggleWaterSchedule(id: String, enabled: Boolean): Result<Unit>
+    suspend fun deleteWaterSchedule(id: String): Result<Unit>
+    suspend fun createGatePass(g: GatePass): Result<Unit>
+    suspend fun updateGatePassStatus(id: String, status: ApprovalStatus, note: String = ""): Result<Unit>
+    suspend fun checkOutGatePass(id: String): Result<Unit>
+    suspend fun deleteGatePass(id: String): Result<Unit>
+    suspend fun addVehicle(v: RegisteredVehicle): Result<Unit>
+    suspend fun deleteVehicle(id: String): Result<Unit>
+    suspend fun saveOnboarding(r: OnboardingRecord): Result<Unit>
+    suspend fun updateOnboardingStatus(
+        record: OnboardingRecord,
+        newStatus: OnboardingStatus,
+        approvedBy: String,
+        remarks: String
+    ): Result<Unit>
+    suspend fun deleteOnboarding(id: String): Result<Unit>
+    suspend fun logPanicAlert(
+        triggeredBy: String,
+        roleLabel: String,
+        branchName: String,
+        emergencyPhone: String,
+        note: String = ""
+    ): Result<Unit>
+    suspend fun seedStarterSetup(): Result<Unit>
+}

@@ -10,7 +10,7 @@ import com.example.data.AttendanceLog
 import com.example.data.AttendanceStatus
 import com.example.data.Branch
 import com.example.data.Employee
-import com.example.data.ErpRepository
+import com.example.data.ErpDataSource
 import com.example.data.GatePass
 import com.example.data.OnboardingRecord
 import com.example.data.OnboardingStatus
@@ -36,7 +36,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class ErpViewModel(private val repo: ErpRepository) : ViewModel() {
+class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()

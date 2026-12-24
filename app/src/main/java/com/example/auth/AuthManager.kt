@@ -106,7 +106,7 @@ fun onGoogleSignInClicked(
         return
     }
     if (clientId.startsWith("000000000000-placeholder")) {
-        onAuthError("Google Sign-In is not configured for this build. Use Quick Shop Login above to enter the studio, or add your real app/google-services.json and keystore secrets to GitHub for cloud sync.")
+        onAuthError("Google Sign-In is not configured in this APK build. Use Offline Device Mode below, or add GOOGLE_SERVICES_JSON and DEBUG_KEYSTORE_BASE64 secrets in GitHub Actions to enable Google Cloud Sync.")
         return
     }
 

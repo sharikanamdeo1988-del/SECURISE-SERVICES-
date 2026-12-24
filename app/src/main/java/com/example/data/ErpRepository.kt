@@ -19,7 +19,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class ErpRepository(private val db: FirebaseFirestore) {
+class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
 
     private val auth = Firebase.auth
 
@@ -65,7 +65,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    fun observeOrgSettings(): Flow<OrgSettings?> = flow {
+    override fun observeOrgSettings(): Flow<OrgSettings?> = flow {
         val uid = requireUserId()
         val path = "users/$uid/settings/org"
         emitAll(
@@ -90,20 +90,20 @@ class ErpRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    fun observeBranches(): Flow<List<Branch>> = observeSubcollection("branches", "createdAt", false)
-    fun observeAccessRoles(): Flow<List<AccessRole>> = observeSubcollection("accessRoles", "createdAt", false)
-    fun observeEmployees(): Flow<List<Employee>> = observeSubcollection("employees", "createdAt", false)
-    fun observeShifts(): Flow<List<WorkShift>> = observeSubcollection("shifts", "createdAt", false)
-    fun observeAttendance(): Flow<List<AttendanceLog>> = observeSubcollection("attendance", "punchInMs", true)
-    fun observePatrolAreas(): Flow<List<PatrolArea>> = observeSubcollection("patrolAreas", "createdAt", false)
-    fun observePatrolLogs(): Flow<List<PatrolLog>> = observeSubcollection("patrolLogs", "checkInMs", true)
-    fun observeTankers(): Flow<List<TankerLog>> = observeSubcollection("tankers", "timeInMs", true)
-    fun observeWaterLogs(): Flow<List<WaterMotorLog>> = observeSubcollection("waterLogs", "createdAt", true)
-    fun observeWaterSchedules(): Flow<List<WaterSchedule>> = observeSubcollection("waterSchedules", "createdAt", false)
-    fun observeGatePasses(): Flow<List<GatePass>> = observeSubcollection("gatePasses", "timeInMs", true)
-    fun observeVehicles(): Flow<List<RegisteredVehicle>> = observeSubcollection("vehicles", "createdAt", true)
-    fun observeOnboarding(): Flow<List<OnboardingRecord>> = observeSubcollection("onboarding", "createdAt", true)
-    fun observePanicAlerts(): Flow<List<PanicAlert>> = observeSubcollection("panicAlerts", "triggeredAtMs", true)
+    override fun observeBranches(): Flow<List<Branch>> = observeSubcollection("branches", "createdAt", false)
+    override fun observeAccessRoles(): Flow<List<AccessRole>> = observeSubcollection("accessRoles", "createdAt", false)
+    override fun observeEmployees(): Flow<List<Employee>> = observeSubcollection("employees", "createdAt", false)
+    override fun observeShifts(): Flow<List<WorkShift>> = observeSubcollection("shifts", "createdAt", false)
+    override fun observeAttendance(): Flow<List<AttendanceLog>> = observeSubcollection("attendance", "punchInMs", true)
+    override fun observePatrolAreas(): Flow<List<PatrolArea>> = observeSubcollection("patrolAreas", "createdAt", false)
+    override fun observePatrolLogs(): Flow<List<PatrolLog>> = observeSubcollection("patrolLogs", "checkInMs", true)
+    override fun observeTankers(): Flow<List<TankerLog>> = observeSubcollection("tankers", "timeInMs", true)
+    override fun observeWaterLogs(): Flow<List<WaterMotorLog>> = observeSubcollection("waterLogs", "createdAt", true)
+    override fun observeWaterSchedules(): Flow<List<WaterSchedule>> = observeSubcollection("waterSchedules", "createdAt", false)
+    override fun observeGatePasses(): Flow<List<GatePass>> = observeSubcollection("gatePasses", "timeInMs", true)
+    override fun observeVehicles(): Flow<List<RegisteredVehicle>> = observeSubcollection("vehicles", "createdAt", true)
+    override fun observeOnboarding(): Flow<List<OnboardingRecord>> = observeSubcollection("onboarding", "createdAt", true)
+    override fun observePanicAlerts(): Flow<List<PanicAlert>> = observeSubcollection("panicAlerts", "triggeredAtMs", true)
 
     private suspend fun safeWrite(
         op: OperationType,
@@ -129,7 +129,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
         }
 
     // --- Org Settings ---
-    suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit> =
+    override suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit> =
         safeWrite(OperationType.WRITE, "settings/org") { uid ->
             val ref = userCol(uid, "settings").document("org")
             val existing = ref.get().await()
@@ -160,7 +160,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
         }
 
     // --- Branches ---
-    suspend fun addBranch(b: Branch): Result<Unit> = safeWrite(OperationType.CREATE, "branches") { uid ->
+    override suspend fun addBranch(b: Branch): Result<Unit> = safeWrite(OperationType.CREATE, "branches") { uid ->
         require(b.name.isNotBlank()) { "Branch name is required." }
         userCol(uid, "branches").document().set(
             mapOf(
@@ -176,10 +176,10 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun deleteBranch(id: String) = deleteDoc("branches", id)
+    override suspend fun deleteBranch(id: String) = deleteDoc("branches", id)
 
     // --- Access Roles ---
-    suspend fun addAccessRole(r: AccessRole): Result<Unit> = safeWrite(OperationType.CREATE, "accessRoles") { uid ->
+    override suspend fun addAccessRole(r: AccessRole): Result<Unit> = safeWrite(OperationType.CREATE, "accessRoles") { uid ->
         require(r.name.isNotBlank()) { "Name is required." }
         userCol(uid, "accessRoles").document().set(
             mapOf(
@@ -196,7 +196,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun updateAccessRolePermission(id: String, permission: AccessPermission): Result<Unit> =
+    override suspend fun updateAccessRolePermission(id: String, permission: AccessPermission): Result<Unit> =
         safeWrite(OperationType.UPDATE, "accessRoles/$id") { uid ->
             userCol(uid, "accessRoles").document(id).update(
                 mapOf(
@@ -206,10 +206,10 @@ class ErpRepository(private val db: FirebaseFirestore) {
             ).await()
         }
 
-    suspend fun deleteAccessRole(id: String) = deleteDoc("accessRoles", id)
+    override suspend fun deleteAccessRole(id: String) = deleteDoc("accessRoles", id)
 
     // --- Employees ---
-    suspend fun addEmployee(e: Employee): Result<Unit> = safeWrite(OperationType.CREATE, "employees") { uid ->
+    override suspend fun addEmployee(e: Employee): Result<Unit> = safeWrite(OperationType.CREATE, "employees") { uid ->
         require(e.fullName.isNotBlank()) { "Employee name is required." }
         userCol(uid, "employees").document().set(
             mapOf(
@@ -229,10 +229,10 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun deleteEmployee(id: String) = deleteDoc("employees", id)
+    override suspend fun deleteEmployee(id: String) = deleteDoc("employees", id)
 
     // --- Shifts ---
-    suspend fun addShift(s: WorkShift): Result<Unit> = safeWrite(OperationType.CREATE, "shifts") { uid ->
+    override suspend fun addShift(s: WorkShift): Result<Unit> = safeWrite(OperationType.CREATE, "shifts") { uid ->
         require(s.name.isNotBlank()) { "Shift name is required." }
         userCol(uid, "shifts").document().set(
             mapOf(
@@ -247,18 +247,18 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun deleteShift(id: String) = deleteDoc("shifts", id)
+    override suspend fun deleteShift(id: String) = deleteDoc("shifts", id)
 
     // --- Attendance ---
-    suspend fun punchIn(
+    override suspend fun punchIn(
         employeeId: String,
         employeeName: String,
         branchId: String,
         branchName: String,
         shiftId: String,
         shiftName: String,
-        notes: String = "",
-        status: AttendanceStatus = AttendanceStatus.ON_DUTY
+        notes: String,
+        status: AttendanceStatus
     ): Result<Unit> = safeWrite(OperationType.CREATE, "attendance") { uid ->
         require(employeeName.isNotBlank()) { "Employee name required." }
         val now = System.currentTimeMillis()
@@ -282,7 +282,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun punchOut(log: AttendanceLog, notes: String = log.notes): Result<Unit> =
+    override suspend fun punchOut(log: AttendanceLog, notes: String): Result<Unit> =
         safeWrite(OperationType.UPDATE, "attendance/${log.id}") { uid ->
             val now = System.currentTimeMillis()
             val mins = ((now - log.punchInMs).coerceAtLeast(0L) / 60_000L)
@@ -297,10 +297,10 @@ class ErpRepository(private val db: FirebaseFirestore) {
             ).await()
         }
 
-    suspend fun deleteAttendance(id: String) = deleteDoc("attendance", id)
+    override suspend fun deleteAttendance(id: String) = deleteDoc("attendance", id)
 
     // --- Night Patrolling ---
-    suspend fun addPatrolArea(a: PatrolArea): Result<Unit> = safeWrite(OperationType.CREATE, "patrolAreas") { uid ->
+    override suspend fun addPatrolArea(a: PatrolArea): Result<Unit> = safeWrite(OperationType.CREATE, "patrolAreas") { uid ->
         require(a.name.isNotBlank()) { "Patrol area name is required." }
         userCol(uid, "patrolAreas").document().set(
             mapOf(
@@ -316,9 +316,9 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun deletePatrolArea(id: String) = deleteDoc("patrolAreas", id)
+    override suspend fun deletePatrolArea(id: String) = deleteDoc("patrolAreas", id)
 
-    suspend fun logPatrolCheckIn(p: PatrolLog): Result<Unit> = safeWrite(OperationType.CREATE, "patrolLogs") { uid ->
+    override suspend fun logPatrolCheckIn(p: PatrolLog): Result<Unit> = safeWrite(OperationType.CREATE, "patrolLogs") { uid ->
         require(p.areaName.isNotBlank()) { "Checkpoint area is required." }
         val now = if (p.checkInMs > 0L) p.checkInMs else System.currentTimeMillis()
         userCol(uid, "patrolLogs").document().set(
@@ -340,10 +340,10 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun deletePatrolLog(id: String) = deleteDoc("patrolLogs", id)
+    override suspend fun deletePatrolLog(id: String) = deleteDoc("patrolLogs", id)
 
     // --- Water Tankers ---
-    suspend fun addTankerLog(t: TankerLog): Result<Unit> = safeWrite(OperationType.CREATE, "tankers") { uid ->
+    override suspend fun addTankerLog(t: TankerLog): Result<Unit> = safeWrite(OperationType.CREATE, "tankers") { uid ->
         require(t.vehicleNo.trim().length >= 2) { "Enter a valid tanker vehicle number." }
         require(t.vendorName.isNotBlank()) { "Vendor name is required." }
         val timeIn = if (t.timeInMs > 0L) t.timeInMs else System.currentTimeMillis()
@@ -367,7 +367,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun markTankerTimeOut(id: String): Result<Unit> =
+    override suspend fun markTankerTimeOut(id: String): Result<Unit> =
         safeWrite(OperationType.UPDATE, "tankers/$id") { uid ->
             userCol(uid, "tankers").document(id).update(
                 mapOf(
@@ -377,10 +377,10 @@ class ErpRepository(private val db: FirebaseFirestore) {
             ).await()
         }
 
-    suspend fun deleteTanker(id: String) = deleteDoc("tankers", id)
+    override suspend fun deleteTanker(id: String) = deleteDoc("tankers", id)
 
     // --- Water Level & Motor ---
-    suspend fun addWaterMotorLog(w: WaterMotorLog): Result<Unit> = safeWrite(OperationType.CREATE, "waterLogs") { uid ->
+    override suspend fun addWaterMotorLog(w: WaterMotorLog): Result<Unit> = safeWrite(OperationType.CREATE, "waterLogs") { uid ->
         val now = System.currentTimeMillis()
         val runtime = if (w.motorStartMs > 0L && w.motorEndMs >= w.motorStartMs) {
             ((w.motorEndMs - w.motorStartMs) / 60_000L)
@@ -404,7 +404,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun stopMotor(log: WaterMotorLog): Result<Unit> =
+    override suspend fun stopMotor(log: WaterMotorLog): Result<Unit> =
         safeWrite(OperationType.UPDATE, "waterLogs/${log.id}") { uid ->
             val end = System.currentTimeMillis()
             val runtime = if (log.motorStartMs > 0L) ((end - log.motorStartMs).coerceAtLeast(0L) / 60_000L) else 0L
@@ -417,9 +417,9 @@ class ErpRepository(private val db: FirebaseFirestore) {
             ).await()
         }
 
-    suspend fun deleteWaterLog(id: String) = deleteDoc("waterLogs", id)
+    override suspend fun deleteWaterLog(id: String) = deleteDoc("waterLogs", id)
 
-    suspend fun addWaterSchedule(s: WaterSchedule): Result<Unit> = safeWrite(OperationType.CREATE, "waterSchedules") { uid ->
+    override suspend fun addWaterSchedule(s: WaterSchedule): Result<Unit> = safeWrite(OperationType.CREATE, "waterSchedules") { uid ->
         require(s.label.isNotBlank()) { "Schedule label is required." }
         userCol(uid, "waterSchedules").document().set(
             mapOf(
@@ -435,7 +435,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun toggleWaterSchedule(id: String, enabled: Boolean): Result<Unit> =
+    override suspend fun toggleWaterSchedule(id: String, enabled: Boolean): Result<Unit> =
         safeWrite(OperationType.UPDATE, "waterSchedules/$id") { uid ->
             userCol(uid, "waterSchedules").document(id).update(
                 mapOf(
@@ -445,10 +445,10 @@ class ErpRepository(private val db: FirebaseFirestore) {
             ).await()
         }
 
-    suspend fun deleteWaterSchedule(id: String) = deleteDoc("waterSchedules", id)
+    override suspend fun deleteWaterSchedule(id: String) = deleteDoc("waterSchedules", id)
 
     // --- Gate Passes & Visitors ---
-    suspend fun createGatePass(g: GatePass): Result<Unit> = safeWrite(OperationType.CREATE, "gatePasses") { uid ->
+    override suspend fun createGatePass(g: GatePass): Result<Unit> = safeWrite(OperationType.CREATE, "gatePasses") { uid ->
         require(g.visitorName.isNotBlank()) { "Visitor name is required." }
         val now = if (g.timeInMs > 0L) g.timeInMs else System.currentTimeMillis()
         val code = g.passCode.ifBlank { "GP-${(1000..9999).random()}" }
@@ -477,7 +477,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun updateGatePassStatus(id: String, status: ApprovalStatus, note: String = ""): Result<Unit> =
+    override suspend fun updateGatePassStatus(id: String, status: ApprovalStatus, note: String): Result<Unit> =
         safeWrite(OperationType.UPDATE, "gatePasses/$id") { uid ->
             userCol(uid, "gatePasses").document(id).update(
                 mapOf(
@@ -488,7 +488,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
             ).await()
         }
 
-    suspend fun checkOutGatePass(id: String): Result<Unit> =
+    override suspend fun checkOutGatePass(id: String): Result<Unit> =
         safeWrite(OperationType.UPDATE, "gatePasses/$id") { uid ->
             userCol(uid, "gatePasses").document(id).update(
                 mapOf(
@@ -498,10 +498,10 @@ class ErpRepository(private val db: FirebaseFirestore) {
             ).await()
         }
 
-    suspend fun deleteGatePass(id: String) = deleteDoc("gatePasses", id)
+    override suspend fun deleteGatePass(id: String) = deleteDoc("gatePasses", id)
 
     // --- Registered Vehicles ---
-    suspend fun addVehicle(v: RegisteredVehicle): Result<Unit> = safeWrite(OperationType.CREATE, "vehicles") { uid ->
+    override suspend fun addVehicle(v: RegisteredVehicle): Result<Unit> = safeWrite(OperationType.CREATE, "vehicles") { uid ->
         val raw = v.plateNumber.trim().uppercase(Locale.US)
         val norm = normalizePlate(raw)
         require(norm.length >= 2) { "Enter a valid vehicle number." }
@@ -521,10 +521,10 @@ class ErpRepository(private val db: FirebaseFirestore) {
         ).await()
     }
 
-    suspend fun deleteVehicle(id: String) = deleteDoc("vehicles", id)
+    override suspend fun deleteVehicle(id: String) = deleteDoc("vehicles", id)
 
     // --- Onboarding ---
-    suspend fun saveOnboarding(r: OnboardingRecord): Result<Unit> =
+    override suspend fun saveOnboarding(r: OnboardingRecord): Result<Unit> =
         safeWrite(OperationType.CREATE, "onboarding") { uid ->
             require(r.fullName.isNotBlank()) { "Full name is required." }
             val code = r.employeeCode.ifBlank { "SG-${SimpleDateFormat("yyMM", Locale.US).format(Date())}-${(100..999).random()}" }
@@ -575,7 +575,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
             ).await()
         }
 
-    suspend fun updateOnboardingStatus(
+    override suspend fun updateOnboardingStatus(
         record: OnboardingRecord,
         newStatus: OnboardingStatus,
         approvedBy: String,
@@ -609,15 +609,15 @@ class ErpRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun deleteOnboarding(id: String) = deleteDoc("onboarding", id)
+    override suspend fun deleteOnboarding(id: String) = deleteDoc("onboarding", id)
 
     // --- Panic Alert ---
-    suspend fun logPanicAlert(
+    override suspend fun logPanicAlert(
         triggeredBy: String,
         roleLabel: String,
         branchName: String,
         emergencyPhone: String,
-        note: String = ""
+        note: String
     ): Result<Unit> = safeWrite(OperationType.CREATE, "panicAlerts") { uid ->
         userCol(uid, "panicAlerts").document().set(
             mapOf(
@@ -633,7 +633,7 @@ class ErpRepository(private val db: FirebaseFirestore) {
     }
 
     // --- Optional Starter Setup (only when user taps "Load Starter Setup") ---
-    suspend fun seedStarterSetup(): Result<Unit> = safeWrite(OperationType.WRITE, "starterSeed") { uid ->
+    override suspend fun seedStarterSetup(): Result<Unit> = safeWrite(OperationType.WRITE, "starterSeed") { uid ->
         val branchA = userCol(uid, "branches").document()
         val branchB = userCol(uid, "branches").document()
         branchA.set(

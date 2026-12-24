@@ -1,4 +1,4 @@
-name: Build AtelierFit APK
+name: Build ShiftGuard ERP APK
 
 on:
   push:
@@ -65,7 +65,7 @@ jobs:
           print("Validated GOOGLE_SERVICES_JSON for project:", data["project_info"].get("project_id"))
           PY
           elif [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json missing in repo. Generating CI placeholder so APK builds. Add GOOGLE_SERVICES_JSON secret in GitHub Settings > Secrets and variables > Actions for live Gemini AI try-on and Google Sign-In."
+            echo "::warning::app/google-services.json missing in repo. Generating CI placeholder so APK builds. Add GOOGLE_SERVICES_JSON secret in GitHub Settings > Secrets and variables > Actions for Google Sign-In and Cloud Sync."
             cat > app/google-services.json <<'EOF'
           {
             "project_info": {
@@ -116,8 +116,11 @@ jobs:
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "Restoring signing keystore from DEBUG_KEYSTORE_BASE64 secret."
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+          elif [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            echo "Restoring signing keystore from repository debug.keystore.base64."
+            base64 -d debug.keystore.base64 > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            echo "::warning::No DEBUG_KEYSTORE_BASE64 secret set; generating a temporary runner keystore. Register its SHA-1 below in Firebase Console for Google Sign-In."
+            echo "::warning::No DEBUG_KEYSTORE_BASE64 secret or debug.keystore.base64 found; generating a temporary runner keystore. Register its SHA-1 in Firebase Console for Google Sign-In."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
@@ -133,10 +136,10 @@ jobs:
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon
 
-      - name: Upload AtelierFit APK Artifact
+      - name: Upload ShiftGuard ERP APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AtelierFit-debug-apk
+          name: ShiftGuardERP-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
@@ -145,13 +148,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk AtelierFit-debug.apk
+          cp app/build/outputs/apk/debug/app-debug.apk ShiftGuardERP-debug.apk
           TAG="latest-apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" AtelierFit-debug.apk --clobber
+            gh release upload "$TAG" ShiftGuardERP-debug.apk --clobber
           else
-            gh release create "$TAG" AtelierFit-debug.apk \
-              --title "AtelierFit APK (Latest)" \
-              --notes "Direct downloadable Android APK built automatically from main. Tap AtelierFit-debug.apk below to download and install." \
+            gh release create "$TAG" ShiftGuardERP-debug.apk \
+              --title "ShiftGuard ERP APK (Latest)" \
+              --notes "Direct downloadable Android APK built automatically from main. Tap ShiftGuardERP-debug.apk below to download and install." \
               --latest
           fi

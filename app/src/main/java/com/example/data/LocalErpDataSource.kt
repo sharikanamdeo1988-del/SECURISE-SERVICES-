@@ -1,0 +1,581 @@
+package com.example.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * Strictly on-device offline ERP data store used ONLY when the user explicitly selects
+ * Offline Device Mode (e.g., in standalone APK builds without Google Services configured).
+ * Never calls Firebase Auth or Firestore.
+ */
+class LocalErpDataSource(context: Context) : ErpDataSource {
+
+    private val storeFile = File(context.applicationContext.filesDir, "local_erp_store.json")
+
+    private val settingsFlow = MutableStateFlow<OrgSettings?>(null)
+    private val branchesFlow = MutableStateFlow<List<Branch>>(emptyList())
+    private val rolesFlow = MutableStateFlow<List<AccessRole>>(emptyList())
+    private val employeesFlow = MutableStateFlow<List<Employee>>(emptyList())
+    private val shiftsFlow = MutableStateFlow<List<WorkShift>>(emptyList())
+    private val attendanceFlow = MutableStateFlow<List<AttendanceLog>>(emptyList())
+    private val patrolAreasFlow = MutableStateFlow<List<PatrolArea>>(emptyList())
+    private val patrolLogsFlow = MutableStateFlow<List<PatrolLog>>(emptyList())
+    private val tankersFlow = MutableStateFlow<List<TankerLog>>(emptyList())
+    private val waterLogsFlow = MutableStateFlow<List<WaterMotorLog>>(emptyList())
+    private val waterSchedulesFlow = MutableStateFlow<List<WaterSchedule>>(emptyList())
+    private val gatePassesFlow = MutableStateFlow<List<GatePass>>(emptyList())
+    private val vehiclesFlow = MutableStateFlow<List<RegisteredVehicle>>(emptyList())
+    private val onboardingFlow = MutableStateFlow<List<OnboardingRecord>>(emptyList())
+    private val panicAlertsFlow = MutableStateFlow<List<PanicAlert>>(emptyList())
+
+    init {
+        loadFromDisk()
+    }
+
+    private fun newId(): String = UUID.randomUUID().toString().replace("-", "").take(16)
+
+    override fun observeOrgSettings(): Flow<OrgSettings?> = settingsFlow.asStateFlow()
+    override fun observeBranches(): Flow<List<Branch>> = branchesFlow.asStateFlow()
+    override fun observeAccessRoles(): Flow<List<AccessRole>> = rolesFlow.asStateFlow()
+    override fun observeEmployees(): Flow<List<Employee>> = employeesFlow.asStateFlow()
+    override fun observeShifts(): Flow<List<WorkShift>> = shiftsFlow.asStateFlow()
+    override fun observeAttendance(): Flow<List<AttendanceLog>> = attendanceFlow.asStateFlow()
+    override fun observePatrolAreas(): Flow<List<PatrolArea>> = patrolAreasFlow.asStateFlow()
+    override fun observePatrolLogs(): Flow<List<PatrolLog>> = patrolLogsFlow.asStateFlow()
+    override fun observeTankers(): Flow<List<TankerLog>> = tankersFlow.asStateFlow()
+    override fun observeWaterLogs(): Flow<List<WaterMotorLog>> = waterLogsFlow.asStateFlow()
+    override fun observeWaterSchedules(): Flow<List<WaterSchedule>> = waterSchedulesFlow.asStateFlow()
+    override fun observeGatePasses(): Flow<List<GatePass>> = gatePassesFlow.asStateFlow()
+    override fun observeVehicles(): Flow<List<RegisteredVehicle>> = vehiclesFlow.asStateFlow()
+    override fun observeOnboarding(): Flow<List<OnboardingRecord>> = onboardingFlow.asStateFlow()
+    override fun observePanicAlerts(): Flow<List<PanicAlert>> = panicAlertsFlow.asStateFlow()
+
+    override suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit> = runCatching {
+        val cleanPhone = emergencyPhone.trim().take(30)
+        require(cleanPhone.length >= 3) { "Enter a valid emergency contact number." }
+        settingsFlow.value = OrgSettings(
+            id = "org",
+            orgName = orgName.trim().take(120).ifBlank { "ShiftGuard ERP" },
+            emergencyPhone = cleanPhone,
+            emergencyLabel = emergencyLabel.trim().take(80).ifBlank { "Control Room Helpline" }
+        )
+        persistToDisk()
+    }
+
+    override suspend fun addBranch(b: Branch): Result<Unit> = runCatching {
+        require(b.name.isNotBlank()) { "Branch name is required." }
+        branchesFlow.value = branchesFlow.value + b.copy(
+            id = newId(),
+            name = b.name.trim().take(120),
+            code = b.code.trim().take(30).ifBlank { "BR" }
+        )
+        persistToDisk()
+    }
+
+    override suspend fun deleteBranch(id: String): Result<Unit> = runCatching {
+        branchesFlow.value = branchesFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun addAccessRole(r: AccessRole): Result<Unit> = runCatching {
+        require(r.name.isNotBlank()) { "Name is required." }
+        rolesFlow.value = rolesFlow.value + r.copy(id = newId(), name = r.name.trim())
+        persistToDisk()
+    }
+
+    override suspend fun updateAccessRolePermission(id: String, permission: AccessPermission): Result<Unit> = runCatching {
+        rolesFlow.value = rolesFlow.value.map { if (it.id == id) it.copy(permission = permission.name) else it }
+        persistToDisk()
+    }
+
+    override suspend fun deleteAccessRole(id: String): Result<Unit> = runCatching {
+        rolesFlow.value = rolesFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun addEmployee(e: Employee): Result<Unit> = runCatching {
+        require(e.fullName.isNotBlank()) { "Employee name is required." }
+        employeesFlow.value = employeesFlow.value + e.copy(
+            id = newId(),
+            employeeCode = e.employeeCode.ifBlank { "EMP-${System.currentTimeMillis() % 10000}" },
+            fullName = e.fullName.trim()
+        )
+        persistToDisk()
+    }
+
+    override suspend fun deleteEmployee(id: String): Result<Unit> = runCatching {
+        employeesFlow.value = employeesFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun addShift(s: WorkShift): Result<Unit> = runCatching {
+        require(s.name.isNotBlank()) { "Shift name is required." }
+        shiftsFlow.value = shiftsFlow.value + s.copy(id = newId(), name = s.name.trim())
+        persistToDisk()
+    }
+
+    override suspend fun deleteShift(id: String): Result<Unit> = runCatching {
+        shiftsFlow.value = shiftsFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun punchIn(
+        employeeId: String,
+        employeeName: String,
+        branchId: String,
+        branchName: String,
+        shiftId: String,
+        shiftName: String,
+        notes: String,
+        status: AttendanceStatus
+    ): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
+        val entry = AttendanceLog(
+            id = newId(),
+            employeeId = employeeId,
+            employeeName = employeeName.trim(),
+            branchId = branchId,
+            branchName = branchName,
+            shiftId = shiftId,
+            shiftName = shiftName,
+            dateKey = todayDateKey(now),
+            punchInMs = now,
+            status = status.name,
+            notes = notes.trim()
+        )
+        attendanceFlow.value = listOf(entry) + attendanceFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun punchOut(log: AttendanceLog, notes: String): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
+        val mins = ((now - log.punchInMs).coerceAtLeast(0L) / 60_000L)
+        attendanceFlow.value = attendanceFlow.value.map {
+            if (it.id == log.id) it.copy(punchOutMs = now, durationMinutes = mins, status = AttendanceStatus.COMPLETED.name, notes = notes) else it
+        }
+        persistToDisk()
+    }
+
+    override suspend fun deleteAttendance(id: String): Result<Unit> = runCatching {
+        attendanceFlow.value = attendanceFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun addPatrolArea(a: PatrolArea): Result<Unit> = runCatching {
+        patrolAreasFlow.value = patrolAreasFlow.value + a.copy(id = newId(), name = a.name.trim(), code = a.code.ifBlank { "CP" })
+        persistToDisk()
+    }
+
+    override suspend fun deletePatrolArea(id: String): Result<Unit> = runCatching {
+        patrolAreasFlow.value = patrolAreasFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun logPatrolCheckIn(p: PatrolLog): Result<Unit> = runCatching {
+        val now = if (p.checkInMs > 0L) p.checkInMs else System.currentTimeMillis()
+        patrolLogsFlow.value = listOf(p.copy(id = newId(), dateKey = todayDateKey(now), checkInMs = now)) + patrolLogsFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun deletePatrolLog(id: String): Result<Unit> = runCatching {
+        patrolLogsFlow.value = patrolLogsFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun addTankerLog(t: TankerLog): Result<Unit> = runCatching {
+        val timeIn = if (t.timeInMs > 0L) t.timeInMs else System.currentTimeMillis()
+        tankersFlow.value = listOf(
+            t.copy(
+                id = newId(),
+                vehicleNo = t.vehicleNo.trim().uppercase(Locale.US),
+                dateKey = t.dateKey.ifBlank { todayDateKey(timeIn) },
+                timeInMs = timeIn
+            )
+        ) + tankersFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun markTankerTimeOut(id: String): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
+        tankersFlow.value = tankersFlow.value.map { if (it.id == id) it.copy(timeOutMs = now) else it }
+        persistToDisk()
+    }
+
+    override suspend fun deleteTanker(id: String): Result<Unit> = runCatching {
+        tankersFlow.value = tankersFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun addWaterMotorLog(w: WaterMotorLog): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
+        waterLogsFlow.value = listOf(
+            w.copy(id = newId(), dateKey = todayDateKey(now), checkTimeLabel = w.checkTimeLabel.ifBlank { currentTimeLabel(now) })
+        ) + waterLogsFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun stopMotor(log: WaterMotorLog): Result<Unit> = runCatching {
+        val end = System.currentTimeMillis()
+        val runtime = if (log.motorStartMs > 0L) ((end - log.motorStartMs).coerceAtLeast(0L) / 60_000L) else 0L
+        waterLogsFlow.value = waterLogsFlow.value.map {
+            if (it.id == log.id) it.copy(motorEndMs = end, motorRuntimeMinutes = runtime) else it
+        }
+        persistToDisk()
+    }
+
+    override suspend fun deleteWaterLog(id: String): Result<Unit> = runCatching {
+        waterLogsFlow.value = waterLogsFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun addWaterSchedule(s: WaterSchedule): Result<Unit> = runCatching {
+        waterSchedulesFlow.value = waterSchedulesFlow.value + s.copy(id = newId())
+        persistToDisk()
+    }
+
+    override suspend fun toggleWaterSchedule(id: String, enabled: Boolean): Result<Unit> = runCatching {
+        waterSchedulesFlow.value = waterSchedulesFlow.value.map { if (it.id == id) it.copy(enabled = enabled) else it }
+        persistToDisk()
+    }
+
+    override suspend fun deleteWaterSchedule(id: String): Result<Unit> = runCatching {
+        waterSchedulesFlow.value = waterSchedulesFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun createGatePass(g: GatePass): Result<Unit> = runCatching {
+        val now = if (g.timeInMs > 0L) g.timeInMs else System.currentTimeMillis()
+        gatePassesFlow.value = listOf(
+            g.copy(id = newId(), passCode = g.passCode.ifBlank { "GP-${(1000..9999).random()}" }, dateKey = todayDateKey(now), timeInMs = now)
+        ) + gatePassesFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun updateGatePassStatus(id: String, status: ApprovalStatus, note: String): Result<Unit> = runCatching {
+        gatePassesFlow.value = gatePassesFlow.value.map {
+            if (it.id == id) it.copy(approvalStatus = status.name, approvalNote = note) else it
+        }
+        persistToDisk()
+    }
+
+    override suspend fun checkOutGatePass(id: String): Result<Unit> = runCatching {
+        val now = System.currentTimeMillis()
+        gatePassesFlow.value = gatePassesFlow.value.map { if (it.id == id) it.copy(timeOutMs = now) else it }
+        persistToDisk()
+    }
+
+    override suspend fun deleteGatePass(id: String): Result<Unit> = runCatching {
+        gatePassesFlow.value = gatePassesFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun addVehicle(v: RegisteredVehicle): Result<Unit> = runCatching {
+        val raw = v.plateNumber.trim().uppercase(Locale.US)
+        vehiclesFlow.value = listOf(v.copy(id = newId(), plateNumber = raw, normalizedPlate = normalizePlate(raw))) + vehiclesFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun deleteVehicle(id: String): Result<Unit> = runCatching {
+        vehiclesFlow.value = vehiclesFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun saveOnboarding(r: OnboardingRecord): Result<Unit> = runCatching {
+        val code = r.employeeCode.ifBlank { "SG-${SimpleDateFormat("yyMM", Locale.US).format(Date())}-${(100..999).random()}" }
+        onboardingFlow.value = listOf(r.copy(id = newId(), employeeCode = code)) + onboardingFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun updateOnboardingStatus(
+        record: OnboardingRecord,
+        newStatus: OnboardingStatus,
+        approvedBy: String,
+        remarks: String
+    ): Result<Unit> = runCatching {
+        onboardingFlow.value = onboardingFlow.value.map {
+            if (it.id == record.id) it.copy(status = newStatus.name, approvedBy = approvedBy, remarks = remarks) else it
+        }
+        if (newStatus == OnboardingStatus.APPROVED) {
+            employeesFlow.value = employeesFlow.value + Employee(
+                id = newId(),
+                employeeCode = record.employeeCode,
+                fullName = record.fullName,
+                designation = record.designation,
+                phone = record.phone,
+                email = record.email,
+                branchId = record.branchId,
+                branchName = record.branchName,
+                shiftName = "General",
+                active = true
+            )
+        }
+        persistToDisk()
+    }
+
+    override suspend fun deleteOnboarding(id: String): Result<Unit> = runCatching {
+        onboardingFlow.value = onboardingFlow.value.filterNot { it.id == id }
+        persistToDisk()
+    }
+
+    override suspend fun logPanicAlert(
+        triggeredBy: String,
+        roleLabel: String,
+        branchName: String,
+        emergencyPhone: String,
+        note: String
+    ): Result<Unit> = runCatching {
+        panicAlertsFlow.value = listOf(
+            PanicAlert(
+                id = newId(),
+                triggeredBy = triggeredBy,
+                roleLabel = roleLabel,
+                branchName = branchName,
+                emergencyPhone = emergencyPhone,
+                alertNote = note,
+                triggeredAtMs = System.currentTimeMillis()
+            )
+        ) + panicAlertsFlow.value
+        persistToDisk()
+    }
+
+    override suspend fun seedStarterSetup(): Result<Unit> = runCatching {
+        val branchA = Branch(newId(), "HQ Industrial Campus", "HQ-01", "Plot 14, Sector 62", "Noida", "Rajesh Verma", "+919876543210")
+        val branchB = Branch(newId(), "West Logistics Hub", "WL-02", "NH-48 Logistics Park", "Gurugram", "Sunil Nair", "+919811223344")
+        branchesFlow.value = branchesFlow.value + listOf(branchA, branchB)
+        shiftsFlow.value = shiftsFlow.value + listOf(
+            WorkShift(newId(), "Morning Shift", "06:00", "14:00", 15L, false),
+            WorkShift(newId(), "General Shift", "09:00", "18:00", 15L, false),
+            WorkShift(newId(), "Evening Shift", "14:00", "22:00", 15L, false),
+            WorkShift(newId(), "Night Shift", "22:00", "06:00", 15L, true)
+        )
+        patrolAreasFlow.value = patrolAreasFlow.value + listOf(
+            "Main Gate Checkpoint", "Warehouse Perimeter", "Diesel Generator Yard", "Basement Parking Deck"
+        ).mapIndexed { i, n -> PatrolArea(newId(), n, "CP-0${i + 1}", branchA.id, branchA.name, "Night verification point", 4L) }
+        waterSchedulesFlow.value = waterSchedulesFlow.value + listOf(
+            WaterSchedule(newId(), branchA.id, branchA.name, "Morning Fill Cycle", "06:00", "07:30", true),
+            WaterSchedule(newId(), branchA.id, branchA.name, "Evening Fill Cycle", "18:00", "19:30", true)
+        )
+        rolesFlow.value = rolesFlow.value + listOf(
+            AccessRole(newId(), "HQ Client Representative", "client@campus.example", "+919820011223", UserRole.CLIENT.name, AccessPermission.VIEW_AND_DOWNLOAD.name, branchA.id, branchA.name),
+            AccessRole(newId(), "West Hub Manager", "manager@westhub.example", "+919830044556", UserRole.MANAGER.name, AccessPermission.BRANCH_EDITOR.name, branchB.id, branchB.name)
+        )
+        if (settingsFlow.value == null) {
+            settingsFlow.value = OrgSettings("org", "ShiftGuard ERP", "112", "Emergency Control Desk")
+        }
+        persistToDisk()
+    }
+
+    private fun persistToDisk() {
+        runCatching {
+            val root = JSONObject()
+            settingsFlow.value?.let { s ->
+                root.put("settings", JSONObject().apply {
+                    put("orgName", s.orgName)
+                    put("emergencyPhone", s.emergencyPhone)
+                    put("emergencyLabel", s.emergencyLabel)
+                })
+            }
+            root.put("branches", JSONArray(branchesFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("name", it.name); put("code", it.code)
+                    put("address", it.address); put("city", it.city)
+                    put("supervisorName", it.supervisorName); put("supervisorPhone", it.supervisorPhone)
+                }
+            }))
+            root.put("roles", JSONArray(rolesFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("name", it.name); put("email", it.email); put("phone", it.phone)
+                    put("role", it.role); put("permission", it.permission)
+                    put("assignedBranchId", it.assignedBranchId); put("assignedBranchName", it.assignedBranchName)
+                }
+            }))
+            root.put("employees", JSONArray(employeesFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("employeeCode", it.employeeCode); put("fullName", it.fullName)
+                    put("designation", it.designation); put("phone", it.phone); put("email", it.email)
+                    put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("shiftId", it.shiftId); put("shiftName", it.shiftName); put("active", it.active)
+                }
+            }))
+            root.put("shifts", JSONArray(shiftsFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("name", it.name); put("startTime", it.startTime)
+                    put("endTime", it.endTime); put("graceMinutes", it.graceMinutes); put("nightShift", it.nightShift)
+                }
+            }))
+            root.put("attendance", JSONArray(attendanceFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("employeeId", it.employeeId); put("employeeName", it.employeeName)
+                    put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("shiftId", it.shiftId); put("shiftName", it.shiftName); put("dateKey", it.dateKey)
+                    put("punchInMs", it.punchInMs); put("punchOutMs", it.punchOutMs)
+                    put("durationMinutes", it.durationMinutes); put("status", it.status); put("notes", it.notes)
+                }
+            }))
+            root.put("patrolAreas", JSONArray(patrolAreasFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("name", it.name); put("code", it.code)
+                    put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("description", it.description); put("expectedRounds", it.expectedRounds)
+                }
+            }))
+            root.put("patrolLogs", JSONArray(patrolLogsFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("areaId", it.areaId); put("areaName", it.areaName)
+                    put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("guardName", it.guardName); put("shiftName", it.shiftName); put("dateKey", it.dateKey)
+                    put("checkInMs", it.checkInMs); put("status", it.status); put("remarks", it.remarks); put("photoPath", it.photoPath)
+                }
+            }))
+            root.put("tankers", JSONArray(tankersFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("vehicleNo", it.vehicleNo); put("vendorName", it.vendorName)
+                    put("capacityLiters", it.capacityLiters); put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("dateKey", it.dateKey); put("timeInMs", it.timeInMs); put("timeOutMs", it.timeOutMs)
+                    put("driverName", it.driverName); put("tripNumber", it.tripNumber); put("remarks", it.remarks); put("photoPath", it.photoPath)
+                }
+            }))
+            root.put("waterLogs", JSONArray(waterLogsFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("dateKey", it.dateKey); put("checkTimeLabel", it.checkTimeLabel); put("levelPercent", it.levelPercent)
+                    put("levelStatus", it.levelStatus); put("motorStartMs", it.motorStartMs); put("motorEndMs", it.motorEndMs)
+                    put("motorRuntimeMinutes", it.motorRuntimeMinutes); put("assistantName", it.assistantName); put("remarks", it.remarks)
+                }
+            }))
+            root.put("waterSchedules", JSONArray(waterSchedulesFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("label", it.label); put("startTime", it.startTime); put("endTime", it.endTime); put("enabled", it.enabled)
+                }
+            }))
+            root.put("gatePasses", JSONArray(gatePassesFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("passCode", it.passCode); put("passType", it.passType)
+                    put("visitorName", it.visitorName); put("visitorPhone", it.visitorPhone); put("company", it.company)
+                    put("purpose", it.purpose); put("vehicleNo", it.vehicleNo); put("hostName", it.hostName)
+                    put("hostPhone", it.hostPhone); put("branchId", it.branchId); put("branchName", it.branchName)
+                    put("dateKey", it.dateKey); put("timeInMs", it.timeInMs); put("timeOutMs", it.timeOutMs)
+                    put("approvalStatus", it.approvalStatus); put("approvalNote", it.approvalNote); put("photoPath", it.photoPath)
+                }
+            }))
+            root.put("vehicles", JSONArray(vehiclesFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("plateNumber", it.plateNumber); put("normalizedPlate", it.normalizedPlate)
+                    put("ownerName", it.ownerName); put("vehicleType", it.vehicleType)
+                    put("branchId", it.branchId); put("branchName", it.branchName); put("authorized", it.authorized); put("remarks", it.remarks)
+                }
+            }))
+            root.put("onboarding", JSONArray(onboardingFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("employeeCode", it.employeeCode); put("fullName", it.fullName)
+                    put("phone", it.phone); put("email", it.email); put("designation", it.designation)
+                    put("branchId", it.branchId); put("branchName", it.branchName); put("bloodGroup", it.bloodGroup)
+                    put("dob", it.dob); put("prevCompany", it.prevCompany); put("prevRole", it.prevRole)
+                    put("prevExperience", it.prevExperience); put("leavingReason", it.leavingReason)
+                    put("aadhaarNo", it.aadhaarNo); put("panNo", it.panNo); put("uanNo", it.uanNo); put("esicNo", it.esicNo)
+                    put("familyMembers", JSONArray(it.familyMembers))
+                    put("rel1Name", it.rel1Name); put("rel1Phone", it.rel1Phone); put("rel1Address", it.rel1Address)
+                    put("rel2Name", it.rel2Name); put("rel2Phone", it.rel2Phone); put("rel2Address", it.rel2Address)
+                    put("bankHolder", it.bankHolder); put("bankAccount", it.bankAccount); put("bankIfsc", it.bankIfsc); put("bankName", it.bankName)
+                    put("aadhaarPhotoPath", it.aadhaarPhotoPath); put("panPhotoPath", it.panPhotoPath)
+                    put("educationPhotoPath", it.educationPhotoPath); put("policePhotoPath", it.policePhotoPath)
+                    put("bankPhotoPath", it.bankPhotoPath); put("profilePhotoPath", it.profilePhotoPath)
+                    put("empSigPath", it.empSigPath); put("officerSigPath", it.officerSigPath)
+                    put("status", it.status); put("approvedBy", it.approvedBy); put("remarks", it.remarks)
+                }
+            }))
+            root.put("panicAlerts", JSONArray(panicAlertsFlow.value.map {
+                JSONObject().apply {
+                    put("id", it.id); put("triggeredBy", it.triggeredBy); put("roleLabel", it.roleLabel)
+                    put("branchName", it.branchName); put("emergencyPhone", it.emergencyPhone)
+                    put("alertNote", it.alertNote); put("triggeredAtMs", it.triggeredAtMs)
+                }
+            }))
+            storeFile.writeText(root.toString(), Charsets.UTF_8)
+        }
+    }
+
+    private fun loadFromDisk() {
+        if (!storeFile.exists()) return
+        runCatching {
+            val root = JSONObject(storeFile.readText(Charsets.UTF_8))
+            root.optJSONObject("settings")?.let { o ->
+                settingsFlow.value = OrgSettings("org", o.optString("orgName", "ShiftGuard ERP"), o.optString("emergencyPhone"), o.optString("emergencyLabel"))
+            }
+            branchesFlow.value = root.optJSONArray("branches").mapObjects { o ->
+                Branch(o.optString("id"), o.optString("name"), o.optString("code"), o.optString("address"), o.optString("city"), o.optString("supervisorName"), o.optString("supervisorPhone"))
+            }
+            rolesFlow.value = root.optJSONArray("roles").mapObjects { o ->
+                AccessRole(o.optString("id"), o.optString("name"), o.optString("email"), o.optString("phone"), o.optString("role"), o.optString("permission"), o.optString("assignedBranchId"), o.optString("assignedBranchName"))
+            }
+            employeesFlow.value = root.optJSONArray("employees").mapObjects { o ->
+                Employee(o.optString("id"), o.optString("employeeCode"), o.optString("fullName"), o.optString("designation"), o.optString("phone"), o.optString("email"), o.optString("branchId"), o.optString("branchName"), o.optString("shiftId"), o.optString("shiftName"), o.optBoolean("active", true))
+            }
+            shiftsFlow.value = root.optJSONArray("shifts").mapObjects { o ->
+                WorkShift(o.optString("id"), o.optString("name"), o.optString("startTime"), o.optString("endTime"), o.optLong("graceMinutes", 15L), o.optBoolean("nightShift", false))
+            }
+            attendanceFlow.value = root.optJSONArray("attendance").mapObjects { o ->
+                AttendanceLog(o.optString("id"), o.optString("employeeId"), o.optString("employeeName"), o.optString("branchId"), o.optString("branchName"), o.optString("shiftId"), o.optString("shiftName"), o.optString("dateKey"), o.optLong("punchInMs"), o.optLong("punchOutMs"), o.optLong("durationMinutes"), o.optString("status"), o.optString("notes"))
+            }
+            patrolAreasFlow.value = root.optJSONArray("patrolAreas").mapObjects { o ->
+                PatrolArea(o.optString("id"), o.optString("name"), o.optString("code"), o.optString("branchId"), o.optString("branchName"), o.optString("description"), o.optLong("expectedRounds", 4L))
+            }
+            patrolLogsFlow.value = root.optJSONArray("patrolLogs").mapObjects { o ->
+                PatrolLog(o.optString("id"), o.optString("areaId"), o.optString("areaName"), o.optString("branchId"), o.optString("branchName"), o.optString("guardName"), o.optString("shiftName"), o.optString("dateKey"), o.optLong("checkInMs"), o.optString("status"), o.optString("remarks"), o.optString("photoPath"))
+            }
+            tankersFlow.value = root.optJSONArray("tankers").mapObjects { o ->
+                TankerLog(o.optString("id"), o.optString("vehicleNo"), o.optString("vendorName"), o.optLong("capacityLiters"), o.optString("branchId"), o.optString("branchName"), o.optString("dateKey"), o.optLong("timeInMs"), o.optLong("timeOutMs"), o.optString("driverName"), o.optLong("tripNumber", 1L), o.optString("remarks"), o.optString("photoPath"))
+            }
+            waterLogsFlow.value = root.optJSONArray("waterLogs").mapObjects { o ->
+                WaterMotorLog(o.optString("id"), o.optString("branchId"), o.optString("branchName"), o.optString("dateKey"), o.optString("checkTimeLabel"), o.optLong("levelPercent"), o.optString("levelStatus"), o.optLong("motorStartMs"), o.optLong("motorEndMs"), o.optLong("motorRuntimeMinutes"), o.optString("assistantName"), o.optString("remarks"))
+            }
+            waterSchedulesFlow.value = root.optJSONArray("waterSchedules").mapObjects { o ->
+                WaterSchedule(o.optString("id"), o.optString("branchId"), o.optString("branchName"), o.optString("label"), o.optString("startTime"), o.optString("endTime"), o.optBoolean("enabled", true))
+            }
+            gatePassesFlow.value = root.optJSONArray("gatePasses").mapObjects { o ->
+                GatePass(o.optString("id"), o.optString("passCode"), o.optString("passType"), o.optString("visitorName"), o.optString("visitorPhone"), o.optString("company"), o.optString("purpose"), o.optString("vehicleNo"), o.optString("hostName"), o.optString("hostPhone"), o.optString("branchId"), o.optString("branchName"), o.optString("dateKey"), o.optLong("timeInMs"), o.optLong("timeOutMs"), o.optString("approvalStatus"), o.optString("approvalNote"), o.optString("photoPath"))
+            }
+            vehiclesFlow.value = root.optJSONArray("vehicles").mapObjects { o ->
+                RegisteredVehicle(o.optString("id"), o.optString("plateNumber"), o.optString("normalizedPlate"), o.optString("ownerName"), o.optString("vehicleType"), o.optString("branchId"), o.optString("branchName"), o.optBoolean("authorized", true), o.optString("remarks"))
+            }
+            onboardingFlow.value = root.optJSONArray("onboarding").mapObjects { o ->
+                val famArr = o.optJSONArray("familyMembers")
+                val fam = if (famArr != null) (0 until famArr.length()).map { famArr.optString(it) } else emptyList()
+                OnboardingRecord(
+                    o.optString("id"), o.optString("employeeCode"), o.optString("fullName"),
+                    o.optString("phone"), o.optString("email"), o.optString("designation"),
+                    o.optString("branchId"), o.optString("branchName"), o.optString("bloodGroup"),
+                    o.optString("dob"), o.optString("prevCompany"), o.optString("prevRole"),
+                    o.optString("prevExperience"), o.optString("leavingReason"),
+                    o.optString("aadhaarNo"), o.optString("panNo"), o.optString("uanNo"), o.optString("esicNo"),
+                    fam, o.optString("rel1Name"), o.optString("rel1Phone"), o.optString("rel1Address"),
+                    o.optString("rel2Name"), o.optString("rel2Phone"), o.optString("rel2Address"),
+                    o.optString("bankHolder"), o.optString("bankAccount"), o.optString("bankIfsc"), o.optString("bankName"),
+                    o.optString("aadhaarPhotoPath"), o.optString("panPhotoPath"),
+                    o.optString("educationPhotoPath"), o.optString("policePhotoPath"),
+                    o.optString("bankPhotoPath"), o.optString("profilePhotoPath"),
+                    o.optString("empSigPath"), o.optString("officerSigPath"),
+                    o.optString("status"), o.optString("approvedBy"), o.optString("remarks")
+                )
+            }
+            panicAlertsFlow.value = root.optJSONArray("panicAlerts").mapObjects { o ->
+                PanicAlert(o.optString("id"), o.optString("triggeredBy"), o.optString("roleLabel"), o.optString("branchName"), o.optString("emergencyPhone"), o.optString("alertNote"), o.optLong("triggeredAtMs"))
+            }
+        }
+    }
+
+    private inline fun <T> JSONArray?.mapObjects(transform: (JSONObject) -> T): List<T> {
+        if (this == null) return emptyList()
+        return (0 until length()).mapNotNull { optJSONObject(it)?.let(transform) }
+    }
+}

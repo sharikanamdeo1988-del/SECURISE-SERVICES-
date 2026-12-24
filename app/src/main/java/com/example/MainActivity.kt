@@ -88,6 +88,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.performSignOut
 import com.example.data.AppMode
 import com.example.data.ErpRepository
+import com.example.data.LocalErpDataSource
 import com.example.ui.components.PanicAlarmDialog
 import com.example.ui.components.RoleAndModeSheet
 import com.example.ui.screens.AdminBranchesScreen
@@ -148,23 +149,46 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ShiftGuardRoot() {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var offlineMode by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
+            if (auth.currentUser != null) offlineMode = false
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        key(user.uid) {
-            ErpAppShell(
-                uid = user.uid,
-                userDisplayName = user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Admin"
+    when {
+        user != null -> {
+            key("cloud_${user.uid}") {
+                ErpAppShell(
+                    sessionKey = "cloud_${user.uid}",
+                    useCloud = true,
+                    userDisplayName = user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Admin",
+                    onExitOffline = {}
+                )
+            }
+        }
+        offlineMode -> {
+            key("offline_local") {
+                ErpAppShell(
+                    sessionKey = "offline_local",
+                    useCloud = false,
+                    userDisplayName = "Device Admin (Offline)",
+                    onExitOffline = { offlineMode = false }
+                )
+            }
+        }
+        else -> {
+            AuthScreen(
+                onAuthSuccess = {
+                    offlineMode = false
+                    currentUser = Firebase.auth.currentUser
+                },
+                onContinueOffline = { offlineMode = true }
             )
         }
     }
@@ -172,19 +196,29 @@ private fun ShiftGuardRoot() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ErpAppShell(uid: String, userDisplayName: String) {
+private fun ErpAppShell(
+    sessionKey: String,
+    useCloud: Boolean,
+    userDisplayName: String,
+    onExitOffline: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val vm: ErpViewModel = viewModel(
-        key = uid,
+        key = sessionKey,
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
-                ErpViewModel(ErpRepository(db))
+                val dataSource = if (useCloud) {
+                    val dbId = app.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(dbId)
+                    ErpRepository(db)
+                } else {
+                    LocalErpDataSource(app)
+                }
+                ErpViewModel(dataSource)
             }
         }
     )
@@ -476,7 +510,9 @@ private fun ErpAppShell(uid: String, userDisplayName: String) {
                                 Text("SOS", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
                             }
                         }
-                        IconButton(onClick = { performSignOut(credentialManager, scope) }) {
+                        IconButton(onClick = {
+                            if (useCloud) performSignOut(credentialManager, scope) else onExitOffline()
+                        }) {
                             Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = stringResource(R.string.cd_sign_out), tint = SlateMuted)
                         }
                     }
