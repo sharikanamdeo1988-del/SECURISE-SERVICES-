@@ -55,7 +55,7 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             echo "Using GOOGLE_SERVICES_JSON from GitHub Actions secret."
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r' > app/google-services.json
             python3 - <<'PY'
           import json
           with open("app/google-services.json", "r", encoding="utf-8") as f:
@@ -115,10 +115,10 @@ jobs:
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             echo "Restoring signing keystore from DEBUG_KEYSTORE_BASE64 secret."
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             echo "Restoring signing keystore from repository debug.keystore.base64."
-            base64 -d debug.keystore.base64 > debug.keystore
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
             echo "::warning::No DEBUG_KEYSTORE_BASE64 secret or debug.keystore.base64 found; generating a temporary runner keystore. Register its SHA-1 in Firebase Console for Google Sign-In."
             keytool -genkeypair -v \
