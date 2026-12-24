@@ -90,6 +90,8 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
         )
     }
 
+    override fun observeDepartments(): Flow<List<Department>> = observeSubcollection("departments", "createdAt", false)
+    override fun observeDesignations(): Flow<List<Designation>> = observeSubcollection("designations", "createdAt", false)
     override fun observeBranches(): Flow<List<Branch>> = observeSubcollection("branches", "createdAt", false)
     override fun observeAccessRoles(): Flow<List<AccessRole>> = observeSubcollection("accessRoles", "createdAt", false)
     override fun observeEmployees(): Flow<List<Employee>> = observeSubcollection("employees", "createdAt", false)
@@ -97,6 +99,8 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
     override fun observeAttendance(): Flow<List<AttendanceLog>> = observeSubcollection("attendance", "punchInMs", true)
     override fun observePatrolAreas(): Flow<List<PatrolArea>> = observeSubcollection("patrolAreas", "createdAt", false)
     override fun observePatrolLogs(): Flow<List<PatrolLog>> = observeSubcollection("patrolLogs", "checkInMs", true)
+    override fun observeVisitChecklists(): Flow<List<VisitChecklistItem>> = observeSubcollection("visitChecklists", "createdAt", false)
+    override fun observeSiteVisits(): Flow<List<SiteVisit>> = observeSubcollection("siteVisits", "startTimeMs", true)
     override fun observeTankers(): Flow<List<TankerLog>> = observeSubcollection("tankers", "timeInMs", true)
     override fun observeWaterLogs(): Flow<List<WaterMotorLog>> = observeSubcollection("waterLogs", "createdAt", true)
     override fun observeWaterSchedules(): Flow<List<WaterSchedule>> = observeSubcollection("waterSchedules", "createdAt", false)
@@ -159,6 +163,35 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
             }
         }
 
+    // --- Departments & Designations ---
+    override suspend fun addDepartment(d: Department): Result<Unit> = safeWrite(OperationType.CREATE, "departments") { uid ->
+        require(d.name.isNotBlank()) { "Department name is required." }
+        userCol(uid, "departments").document().set(
+            mapOf(
+                "name" to d.name.trim().take(100),
+                "code" to d.code.trim().uppercase(Locale.US).take(30),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    override suspend fun deleteDepartment(id: String) = deleteDoc("departments", id)
+
+    override suspend fun addDesignation(d: Designation): Result<Unit> = safeWrite(OperationType.CREATE, "designations") { uid ->
+        require(d.name.isNotBlank()) { "Designation name is required." }
+        userCol(uid, "designations").document().set(
+            mapOf(
+                "name" to d.name.trim().take(100),
+                "departmentName" to d.departmentName.trim().take(100),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    override suspend fun deleteDesignation(id: String) = deleteDoc("designations", id)
+
     // --- Branches ---
     override suspend fun addBranch(b: Branch): Result<Unit> = safeWrite(OperationType.CREATE, "branches") { uid ->
         require(b.name.isNotBlank()) { "Branch name is required." }
@@ -170,6 +203,9 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 "city" to b.city.trim().take(80),
                 "supervisorName" to b.supervisorName.trim().take(100),
                 "supervisorPhone" to b.supervisorPhone.trim().take(30),
+                "latitude" to b.latitude.coerceIn(-90.0, 90.0),
+                "longitude" to b.longitude.coerceIn(-180.0, 180.0),
+                "radiusMeters" to b.radiusMeters.coerceIn(0L, 50000L),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -215,6 +251,7 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
             mapOf(
                 "employeeCode" to e.employeeCode.trim().take(40).ifBlank { "EMP-${System.currentTimeMillis() % 10000}" },
                 "fullName" to e.fullName.trim().take(120),
+                "departmentName" to e.departmentName.trim().take(100),
                 "designation" to e.designation.trim().take(100).ifBlank { "Staff" },
                 "phone" to e.phone.trim().take(30),
                 "email" to e.email.trim().take(160),
@@ -234,11 +271,13 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
     // --- Shifts ---
     override suspend fun addShift(s: WorkShift): Result<Unit> = safeWrite(OperationType.CREATE, "shifts") { uid ->
         require(s.name.isNotBlank()) { "Shift name is required." }
+        val duty = if (s.dutyHours > 0.0) s.dutyHours else calculateDutyHours(s.startTime, s.endTime)
         userCol(uid, "shifts").document().set(
             mapOf(
                 "name" to s.name.trim().take(80),
                 "startTime" to s.startTime.trim().take(20),
                 "endTime" to s.endTime.trim().take(20),
+                "dutyHours" to duty.coerceIn(0.0, 24.0),
                 "graceMinutes" to s.graceMinutes.coerceIn(0L, 240L),
                 "nightShift" to s.nightShift,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -253,12 +292,19 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
     override suspend fun punchIn(
         employeeId: String,
         employeeName: String,
+        departmentName: String,
+        designation: String,
         branchId: String,
         branchName: String,
         shiftId: String,
         shiftName: String,
         notes: String,
-        status: AttendanceStatus
+        status: AttendanceStatus,
+        lat: Double,
+        lng: Double,
+        distanceMeters: Long,
+        geofenceOk: Boolean,
+        selfiePath: String
     ): Result<Unit> = safeWrite(OperationType.CREATE, "attendance") { uid ->
         require(employeeName.isNotBlank()) { "Employee name required." }
         val now = System.currentTimeMillis()
@@ -266,6 +312,8 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
             mapOf(
                 "employeeId" to employeeId.take(128),
                 "employeeName" to employeeName.trim().take(120),
+                "departmentName" to departmentName.trim().take(100),
+                "designation" to designation.trim().take(100),
                 "branchId" to branchId.take(128),
                 "branchName" to branchName.take(120),
                 "shiftId" to shiftId.take(128),
@@ -276,13 +324,31 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 "durationMinutes" to 0L,
                 "status" to status.name,
                 "notes" to notes.trim().take(300),
+                "punchInLat" to lat.coerceIn(-90.0, 90.0),
+                "punchInLng" to lng.coerceIn(-180.0, 180.0),
+                "punchInDistanceMeters" to distanceMeters.coerceIn(-1L, 10_000_000L),
+                "punchInGeofenceOk" to geofenceOk,
+                "punchInSelfiePath" to selfiePath.take(500),
+                "punchOutLat" to 0.0,
+                "punchOutLng" to 0.0,
+                "punchOutDistanceMeters" to -1L,
+                "punchOutGeofenceOk" to true,
+                "punchOutSelfiePath" to "",
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
     }
 
-    override suspend fun punchOut(log: AttendanceLog, notes: String): Result<Unit> =
+    override suspend fun punchOut(
+        log: AttendanceLog,
+        notes: String,
+        lat: Double,
+        lng: Double,
+        distanceMeters: Long,
+        geofenceOk: Boolean,
+        selfiePath: String
+    ): Result<Unit> =
         safeWrite(OperationType.UPDATE, "attendance/${log.id}") { uid ->
             val now = System.currentTimeMillis()
             val mins = ((now - log.punchInMs).coerceAtLeast(0L) / 60_000L)
@@ -292,6 +358,11 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                     "durationMinutes" to mins,
                     "status" to AttendanceStatus.COMPLETED.name,
                     "notes" to notes.trim().take(300),
+                    "punchOutLat" to lat.coerceIn(-90.0, 90.0),
+                    "punchOutLng" to lng.coerceIn(-180.0, 180.0),
+                    "punchOutDistanceMeters" to distanceMeters.coerceIn(-1L, 10_000_000L),
+                    "punchOutGeofenceOk" to geofenceOk,
+                    "punchOutSelfiePath" to selfiePath.take(500),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -341,6 +412,105 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
     }
 
     override suspend fun deletePatrolLog(id: String) = deleteDoc("patrolLogs", id)
+
+    // --- Site Visit Checklists & Visits ---
+    override suspend fun addVisitChecklistItem(item: VisitChecklistItem): Result<Unit> =
+        safeWrite(OperationType.CREATE, "visitChecklists") { uid ->
+            require(item.title.isNotBlank()) { "Checklist item title is required." }
+            userCol(uid, "visitChecklists").document().set(
+                mapOf(
+                    "branchId" to item.branchId.take(128),
+                    "branchName" to item.branchName.take(120),
+                    "title" to item.title.trim().take(200),
+                    "required" to item.required,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    override suspend fun deleteVisitChecklistItem(id: String) = deleteDoc("visitChecklists", id)
+
+    override suspend fun startSiteVisit(v: SiteVisit): Result<Unit> =
+        safeWrite(OperationType.CREATE, "siteVisits") { uid ->
+            require(v.visitorName.isNotBlank()) { "Visitor / Officer name is required." }
+            val now = if (v.startTimeMs > 0L) v.startTimeMs else System.currentTimeMillis()
+            userCol(uid, "siteVisits").document().set(
+                mapOf(
+                    "branchId" to v.branchId.take(128),
+                    "branchName" to v.branchName.take(120),
+                    "visitorName" to v.visitorName.trim().take(120),
+                    "purpose" to v.purpose.trim().take(250),
+                    "dateKey" to todayDateKey(now),
+                    "startTimeMs" to now,
+                    "endTimeMs" to 0L,
+                    "startOdometerKm" to v.startOdometerKm.coerceIn(0.0, 9_999_999.0),
+                    "endOdometerKm" to 0.0,
+                    "distanceKm" to 0.0,
+                    "startPhotoPath" to v.startPhotoPath.take(500),
+                    "endPhotoPath" to "",
+                    "startLat" to v.startLat.coerceIn(-90.0, 90.0),
+                    "startLng" to v.startLng.coerceIn(-180.0, 180.0),
+                    "endLat" to 0.0,
+                    "endLng" to 0.0,
+                    "checklistResults" to v.checklistResults.take(40).map { it.take(200) },
+                    "remarks" to v.remarks.trim().take(400),
+                    "visitStatus" to VisitStatus.IN_PROGRESS.name,
+                    "approvalStatus" to ApprovalStatus.PENDING.name,
+                    "approvalNote" to "",
+                    "approvedBy" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    override suspend fun completeSiteVisit(
+        visit: SiteVisit,
+        endOdometerKm: Double,
+        endPhotoPath: String,
+        endLat: Double,
+        endLng: Double,
+        checklistResults: List<String>,
+        remarks: String
+    ): Result<Unit> = safeWrite(OperationType.UPDATE, "siteVisits/${visit.id}") { uid ->
+        val safeEnd = endOdometerKm.coerceIn(0.0, 9_999_999.0)
+        val distance = (safeEnd - visit.startOdometerKm).coerceAtLeast(0.0)
+        val roundedDist = kotlin.math.round(distance * 100.0) / 100.0
+        userCol(uid, "siteVisits").document(visit.id).update(
+            mapOf(
+                "endTimeMs" to System.currentTimeMillis(),
+                "endOdometerKm" to safeEnd,
+                "distanceKm" to roundedDist,
+                "endPhotoPath" to endPhotoPath.take(500),
+                "endLat" to endLat.coerceIn(-90.0, 90.0),
+                "endLng" to endLng.coerceIn(-180.0, 180.0),
+                "checklistResults" to checklistResults.take(40).map { it.take(200) },
+                "remarks" to remarks.trim().take(400),
+                "visitStatus" to VisitStatus.COMPLETED.name,
+                "approvalStatus" to ApprovalStatus.PENDING.name,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    override suspend fun updateSiteVisitApproval(
+        id: String,
+        status: ApprovalStatus,
+        approvedBy: String,
+        note: String
+    ): Result<Unit> = safeWrite(OperationType.UPDATE, "siteVisits/$id") { uid ->
+        userCol(uid, "siteVisits").document(id).update(
+            mapOf(
+                "approvalStatus" to status.name,
+                "approvedBy" to approvedBy.trim().take(120),
+                "approvalNote" to note.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    override suspend fun deleteSiteVisit(id: String) = deleteDoc("siteVisits", id)
 
     // --- Water Tankers ---
     override suspend fun addTankerLog(t: TankerLog): Result<Unit> = safeWrite(OperationType.CREATE, "tankers") { uid ->
@@ -534,6 +704,7 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                     "fullName" to r.fullName.trim().take(120),
                     "phone" to r.phone.trim().take(30),
                     "email" to r.email.trim().take(160),
+                    "departmentName" to r.departmentName.trim().take(100),
                     "designation" to r.designation.trim().take(100),
                     "branchId" to r.branchId.take(128),
                     "branchName" to r.branchName.take(120),
@@ -594,6 +765,7 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 mapOf(
                     "employeeCode" to record.employeeCode.take(40),
                     "fullName" to record.fullName.take(120),
+                    "departmentName" to record.departmentName.take(100),
                     "designation" to record.designation.take(100),
                     "phone" to record.phone.take(30),
                     "email" to record.email.take(160),
@@ -641,6 +813,7 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 "name" to "HQ Industrial Campus", "code" to "HQ-01",
                 "address" to "Plot 14, Sector 62", "city" to "Noida",
                 "supervisorName" to "Rajesh Verma", "supervisorPhone" to "+919876543210",
+                "latitude" to 28.6279, "longitude" to 77.3649, "radiusMeters" to 150L,
                 "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
@@ -649,9 +822,26 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 "name" to "West Logistics Hub", "code" to "WL-02",
                 "address" to "NH-48 Logistics Park", "city" to "Gurugram",
                 "supervisorName" to "Sunil Nair", "supervisorPhone" to "+919811223344",
+                "latitude" to 28.4595, "longitude" to 77.0266, "radiusMeters" to 200L,
                 "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+        listOf("Security" to "SEC", "Housekeeping" to "HK", "Operations" to "OPS", "Maintenance" to "MNT").forEach { (name, code) ->
+            userCol(uid, "departments").document().set(
+                mapOf("name" to name, "code" to code, "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+        }
+        listOf(
+            "Security Guard" to "Security",
+            "Security Supervisor" to "Security",
+            "Field Officer" to "Operations",
+            "Housekeeping Staff" to "Housekeeping",
+            "Site Manager" to "Operations"
+        ).forEach { (name, dept) ->
+            userCol(uid, "designations").document().set(
+                mapOf("name" to name, "departmentName" to dept, "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp())
+            ).await()
+        }
         val shiftDefs = listOf(
             Triple("Morning Shift", "06:00", "14:00") to false,
             Triple("General Shift", "09:00", "18:00") to false,
@@ -662,7 +852,17 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
             userCol(uid, "shifts").document().set(
                 mapOf(
                     "name" to triple.first, "startTime" to triple.second, "endTime" to triple.third,
+                    "dutyHours" to calculateDutyHours(triple.second, triple.third),
                     "graceMinutes" to 15L, "nightShift" to isNight,
+                    "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        listOf("Guard Uniform & ID Check", "Attendance Register Verified", "CCTV & Gate Camera Working", "Fire Extinguisher Pressure Check").forEach { title ->
+            userCol(uid, "visitChecklists").document().set(
+                mapOf(
+                    "branchId" to branchA.id, "branchName" to "HQ Industrial Campus",
+                    "title" to title, "required" to true,
                     "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

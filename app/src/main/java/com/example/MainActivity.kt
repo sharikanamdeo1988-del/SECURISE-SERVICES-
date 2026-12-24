@@ -94,6 +94,7 @@ import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.PanicAlarmDialog
 import com.example.ui.components.RoleAndModeSheet
 import com.example.ui.screens.AdminBranchesScreen
+import com.example.ui.screens.ApprovalsScreen
 import com.example.ui.screens.AttendanceScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ErpNavTarget
@@ -102,6 +103,7 @@ import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PatrolScreen
 import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.SiteVisitScreen
 import com.example.ui.screens.VehicleVerifyScreen
 import com.example.ui.screens.WaterScreen
 import com.example.ui.theme.CanvasSteel
@@ -131,6 +133,8 @@ private enum class ShellScreen(
     GATE("Gate Pass", Icons.Filled.Shield, Icons.Outlined.Shield, "nav_gate"),
     REPORTS("Reports", Icons.Filled.PictureAsPdf, Icons.Outlined.PictureAsPdf, "nav_reports"),
     PATROL("Night Patrolling", null, null, "screen_patrol"),
+    SITE_VISITS("Site Visits & KM", null, null, "screen_site_visits"),
+    APPROVALS("Approvals Panel", null, null, "screen_approvals"),
     VEHICLES("Vehicle Verify", null, null, "screen_vehicles"),
     ONBOARDING("Onboarding & ID", Icons.Outlined.Badge, Icons.Outlined.Badge, "screen_onboarding"),
     ADMIN_BRANCHES("Admin & Access", Icons.Outlined.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "screen_admin")
@@ -251,6 +255,8 @@ private fun ErpAppShell(
     val snackMsg by vm.message.collectAsStateWithLifecycle()
 
     val settings by vm.orgSettings.collectAsStateWithLifecycle()
+    val departments by vm.departments.collectAsStateWithLifecycle()
+    val designations by vm.designations.collectAsStateWithLifecycle()
     val branches by vm.branches.collectAsStateWithLifecycle()
     val accessRoles by vm.accessRoles.collectAsStateWithLifecycle()
     val employees by vm.employees.collectAsStateWithLifecycle()
@@ -258,6 +264,8 @@ private fun ErpAppShell(
     val attendance by vm.attendance.collectAsStateWithLifecycle()
     val patrolAreas by vm.patrolAreas.collectAsStateWithLifecycle()
     val patrolLogs by vm.patrolLogs.collectAsStateWithLifecycle()
+    val visitChecklists by vm.visitChecklists.collectAsStateWithLifecycle()
+    val siteVisits by vm.siteVisits.collectAsStateWithLifecycle()
     val tankers by vm.tankers.collectAsStateWithLifecycle()
     val waterLogs by vm.waterLogs.collectAsStateWithLifecycle()
     val waterSchedules by vm.waterSchedules.collectAsStateWithLifecycle()
@@ -297,6 +305,13 @@ private fun ErpAppShell(
     val fAttendance = remember(attendance, effectiveBranchId) { if (effectiveBranchId.isBlank()) attendance else attendance.filter { it.branchId == effectiveBranchId } }
     val fPatrolAreas = remember(patrolAreas, effectiveBranchId) { if (effectiveBranchId.isBlank()) patrolAreas else patrolAreas.filter { it.branchId == effectiveBranchId } }
     val fPatrolLogs = remember(patrolLogs, effectiveBranchId) { if (effectiveBranchId.isBlank()) patrolLogs else patrolLogs.filter { it.branchId == effectiveBranchId } }
+    val fChecklists = remember(visitChecklists, effectiveBranchId) {
+        if (effectiveBranchId.isBlank()) visitChecklists
+        else visitChecklists.filter { it.branchId == effectiveBranchId || it.branchId.isBlank() }
+    }
+    val fSiteVisits = remember(siteVisits, effectiveBranchId) {
+        if (effectiveBranchId.isBlank()) siteVisits else siteVisits.filter { it.branchId == effectiveBranchId }
+    }
     val fTankers = remember(tankers, effectiveBranchId) { if (effectiveBranchId.isBlank()) tankers else tankers.filter { it.branchId == effectiveBranchId } }
     val fWaterLogs = remember(waterLogs, effectiveBranchId) { if (effectiveBranchId.isBlank()) waterLogs else waterLogs.filter { it.branchId == effectiveBranchId } }
     val fSchedules = remember(waterSchedules, effectiveBranchId) { if (effectiveBranchId.isBlank()) waterSchedules else waterSchedules.filter { it.branchId == effectiveBranchId } }
@@ -316,6 +331,8 @@ private fun ErpAppShell(
         when (target) {
             ErpNavTarget.ATTENDANCE -> currentScreen = ShellScreen.ATTENDANCE
             ErpNavTarget.PATROL -> currentScreen = ShellScreen.PATROL
+            ErpNavTarget.SITE_VISITS -> currentScreen = ShellScreen.SITE_VISITS
+            ErpNavTarget.APPROVALS -> currentScreen = ShellScreen.APPROVALS
             ErpNavTarget.WATER -> currentScreen = ShellScreen.WATER
             ErpNavTarget.GATE_PASS -> currentScreen = ShellScreen.GATE
             ErpNavTarget.VEHICLES -> currentScreen = ShellScreen.VEHICLES
@@ -345,6 +362,7 @@ private fun ErpAppShell(
                         branches = branches,
                         attendance = fAttendance,
                         patrolLogs = fPatrolLogs,
+                        siteVisits = fSiteVisits,
                         tankers = fTankers,
                         gatePasses = fPasses,
                         onboardingRecords = fOnboarding,
@@ -365,7 +383,8 @@ private fun ErpAppShell(
                         onPunchOut = vm::punchOut,
                         onDeleteAttendance = vm::deleteAttendance,
                         onAddShift = vm::addShift,
-                        onDeleteShift = vm::deleteShift
+                        onDeleteShift = vm::deleteShift,
+                        onShowMessage = vm::showMessage
                     )
                     ShellScreen.PATROL -> PatrolScreen(
                         activeRole = activeRole,
@@ -377,6 +396,28 @@ private fun ErpAppShell(
                         onLogCheckIn = vm::logPatrolCheckIn,
                         onDeleteLog = vm::deletePatrolLog,
                         onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.SITE_VISITS -> SiteVisitScreen(
+                        activeRole = activeRole,
+                        branches = branches,
+                        checklists = fChecklists,
+                        visits = fSiteVisits,
+                        onStartVisit = vm::startSiteVisit,
+                        onCompleteVisit = vm::completeSiteVisit,
+                        onDeleteVisit = vm::deleteSiteVisit,
+                        onAddChecklistItem = vm::addVisitChecklistItem,
+                        onDeleteChecklistItem = vm::deleteVisitChecklistItem,
+                        onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.APPROVALS -> ApprovalsScreen(
+                        activeRole = activeRole,
+                        approverName = userDisplayName,
+                        gatePasses = fPasses,
+                        onboardingRecords = fOnboarding,
+                        siteVisits = fSiteVisits,
+                        onApproveGatePass = vm::updateGatePassStatus,
+                        onApproveOnboarding = vm::updateOnboardingStatus,
+                        onApproveSiteVisit = vm::updateSiteVisitApproval
                     )
                     ShellScreen.WATER -> WaterScreen(
                         activeRole = activeRole,
@@ -433,8 +474,13 @@ private fun ErpAppShell(
                         orgName = orgName,
                         branchLabel = effectiveBranchLabel,
                         activeRole = activeRole,
-                        attendance = fAttendance,
+                        branches = branches,
+                        departments = departments,
+                        designations = designations,
+                        employees = employees,
+                        attendance = if (activeRole.isBranchRestricted) fAttendance else attendance,
                         patrolLogs = fPatrolLogs,
+                        siteVisits = fSiteVisits,
                         tankers = fTankers,
                         waterLogs = fWaterLogs,
                         gatePasses = fPasses,
@@ -445,11 +491,17 @@ private fun ErpAppShell(
                         initialTab = adminInitialTab,
                         activeRole = activeRole,
                         settings = settings,
+                        departments = departments,
+                        designations = designations,
                         branches = branches,
                         roles = accessRoles,
                         employees = fEmployees,
                         panicAlerts = panicAlerts,
                         onSaveSettings = vm::saveOrgSettings,
+                        onAddDepartment = vm::addDepartment,
+                        onDeleteDepartment = vm::deleteDepartment,
+                        onAddDesignation = vm::addDesignation,
+                        onDeleteDesignation = vm::deleteDesignation,
                         onAddBranch = vm::addBranch,
                         onDeleteBranch = vm::deleteBranch,
                         onAddRole = vm::addAccessRole,

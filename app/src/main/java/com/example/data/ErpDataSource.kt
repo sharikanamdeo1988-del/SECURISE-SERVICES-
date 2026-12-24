@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.Flow
 
 interface ErpDataSource {
     fun observeOrgSettings(): Flow<OrgSettings?>
+    fun observeDepartments(): Flow<List<Department>>
+    fun observeDesignations(): Flow<List<Designation>>
     fun observeBranches(): Flow<List<Branch>>
     fun observeAccessRoles(): Flow<List<AccessRole>>
     fun observeEmployees(): Flow<List<Employee>>
@@ -11,6 +13,8 @@ interface ErpDataSource {
     fun observeAttendance(): Flow<List<AttendanceLog>>
     fun observePatrolAreas(): Flow<List<PatrolArea>>
     fun observePatrolLogs(): Flow<List<PatrolLog>>
+    fun observeVisitChecklists(): Flow<List<VisitChecklistItem>>
+    fun observeSiteVisits(): Flow<List<SiteVisit>>
     fun observeTankers(): Flow<List<TankerLog>>
     fun observeWaterLogs(): Flow<List<WaterMotorLog>>
     fun observeWaterSchedules(): Flow<List<WaterSchedule>>
@@ -20,6 +24,10 @@ interface ErpDataSource {
     fun observePanicAlerts(): Flow<List<PanicAlert>>
 
     suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit>
+    suspend fun addDepartment(d: Department): Result<Unit>
+    suspend fun deleteDepartment(id: String): Result<Unit>
+    suspend fun addDesignation(d: Designation): Result<Unit>
+    suspend fun deleteDesignation(id: String): Result<Unit>
     suspend fun addBranch(b: Branch): Result<Unit>
     suspend fun deleteBranch(id: String): Result<Unit>
     suspend fun addAccessRole(r: AccessRole): Result<Unit>
@@ -32,19 +40,53 @@ interface ErpDataSource {
     suspend fun punchIn(
         employeeId: String,
         employeeName: String,
+        departmentName: String = "",
+        designation: String = "",
         branchId: String,
         branchName: String,
         shiftId: String,
         shiftName: String,
         notes: String = "",
-        status: AttendanceStatus = AttendanceStatus.ON_DUTY
+        status: AttendanceStatus = AttendanceStatus.ON_DUTY,
+        lat: Double = 0.0,
+        lng: Double = 0.0,
+        distanceMeters: Long = -1L,
+        geofenceOk: Boolean = true,
+        selfiePath: String = ""
     ): Result<Unit>
-    suspend fun punchOut(log: AttendanceLog, notes: String = log.notes): Result<Unit>
+    suspend fun punchOut(
+        log: AttendanceLog,
+        notes: String = log.notes,
+        lat: Double = 0.0,
+        lng: Double = 0.0,
+        distanceMeters: Long = -1L,
+        geofenceOk: Boolean = true,
+        selfiePath: String = ""
+    ): Result<Unit>
     suspend fun deleteAttendance(id: String): Result<Unit>
     suspend fun addPatrolArea(a: PatrolArea): Result<Unit>
     suspend fun deletePatrolArea(id: String): Result<Unit>
     suspend fun logPatrolCheckIn(p: PatrolLog): Result<Unit>
     suspend fun deletePatrolLog(id: String): Result<Unit>
+    suspend fun addVisitChecklistItem(item: VisitChecklistItem): Result<Unit>
+    suspend fun deleteVisitChecklistItem(id: String): Result<Unit>
+    suspend fun startSiteVisit(v: SiteVisit): Result<Unit>
+    suspend fun completeSiteVisit(
+        visit: SiteVisit,
+        endOdometerKm: Double,
+        endPhotoPath: String,
+        endLat: Double,
+        endLng: Double,
+        checklistResults: List<String>,
+        remarks: String
+    ): Result<Unit>
+    suspend fun updateSiteVisitApproval(
+        id: String,
+        status: ApprovalStatus,
+        approvedBy: String,
+        note: String = ""
+    ): Result<Unit>
+    suspend fun deleteSiteVisit(id: String): Result<Unit>
     suspend fun addTankerLog(t: TankerLog): Result<Unit>
     suspend fun markTankerTimeOut(id: String): Result<Unit>
     suspend fun deleteTanker(id: String): Result<Unit>

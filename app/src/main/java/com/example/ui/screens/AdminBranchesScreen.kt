@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,23 +15,32 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.CorporateFare
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,12 +57,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AccessPermission
 import com.example.data.AccessRole
 import com.example.data.ActiveSessionRole
 import com.example.data.Branch
+import com.example.data.Department
+import com.example.data.Designation
 import com.example.data.Employee
 import com.example.data.OrgSettings
 import com.example.data.PanicAlert
@@ -69,18 +85,28 @@ import com.example.ui.theme.SapphirePrimary
 import com.example.ui.theme.SapphireSoft
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SlateNavy900
+import com.example.ui.theme.TealSoft
+import com.example.ui.theme.TealWater
 import com.example.util.ExternalActions
+import com.example.util.LocationHelper
+import kotlinx.coroutines.launch
 
 @Composable
 fun AdminBranchesScreen(
     initialTab: Int = 0,
     activeRole: ActiveSessionRole,
     settings: OrgSettings?,
+    departments: List<Department>,
+    designations: List<Designation>,
     branches: List<Branch>,
     roles: List<AccessRole>,
     employees: List<Employee>,
     panicAlerts: List<PanicAlert>,
     onSaveSettings: (orgName: String, emergencyPhone: String, emergencyLabel: String) -> Unit,
+    onAddDepartment: (Department) -> Unit,
+    onDeleteDepartment: (String) -> Unit,
+    onAddDesignation: (Designation) -> Unit,
+    onDeleteDesignation: (String) -> Unit,
     onAddBranch: (Branch) -> Unit,
     onDeleteBranch: (String) -> Unit,
     onAddRole: (AccessRole) -> Unit,
@@ -91,17 +117,20 @@ fun AdminBranchesScreen(
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
 
     var showAddBranch by remember { mutableStateOf(false) }
     var showAddRole by remember { mutableStateOf(false) }
     var showAddEmp by remember { mutableStateOf(false) }
+    var showAddDept by remember { mutableStateOf(false) }
+    var showAddDesig by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
+        PrimaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Branches") })
             Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Directory") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Access & SOS") })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Depts & Roles") })
+            Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Access & SOS") })
         }
 
         when (selectedTab) {
@@ -112,11 +141,14 @@ fun AdminBranchesScreen(
             ) {
                 item {
                     SectionHeader(
-                        title = "Branches & Sites",
-                        subtitle = "${branches.size} registered sites",
+                        title = "Branches & Geofence Sites",
+                        subtitle = "${branches.size} sites with live GPS coordinates & radius",
                         trailing = if (activeRole.role == UserRole.SUPER_ADMIN) {
                             {
-                                OutlinedButton(onClick = { showAddBranch = true }) {
+                                OutlinedButton(
+                                    onClick = { showAddBranch = true },
+                                    modifier = Modifier.testTag("add_branch_button")
+                                ) {
                                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Add Branch")
@@ -130,18 +162,19 @@ fun AdminBranchesScreen(
                         EmptyStatePanel(
                             icon = Icons.Outlined.Business,
                             title = "No branches yet",
-                            body = "Add site branches to organize employees, tankers, shifts & client reports."
+                            body = "Add site branches with live GPS coordinates and attendance radius."
                         )
                     }
                 } else {
                     items(branches, key = { it.id }) { b ->
+                        val hasCoords = b.latitude != 0.0 || b.longitude != 0.0
                         ErpCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         StatusPill(b.code, SapphirePrimary, SapphireSoft)
                                         Text(b.name, style = MaterialTheme.typography.titleMedium, color = SlateNavy900)
@@ -150,15 +183,39 @@ fun AdminBranchesScreen(
                                     if (b.supervisorName.isNotBlank()) {
                                         Text("Supervisor: ${b.supervisorName} (${b.supervisorPhone})", style = MaterialTheme.typography.bodySmall, color = SlateNavy900)
                                     }
-                                }
-                                if (b.supervisorPhone.isNotBlank()) {
-                                    IconButton(onClick = { ExternalActions.dialPhone(context, b.supervisorPhone) }) {
-                                        Icon(Icons.Outlined.Call, contentDescription = stringResource(R.string.cd_call_employee), tint = EmeraldSuccess)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        StatusPill(
+                                            text = if (hasCoords) "GPS ${LocationHelper.formatCoords(b.latitude, b.longitude)}" else "GPS not set",
+                                            color = if (hasCoords) TealWater else SlateMuted,
+                                            background = if (hasCoords) TealSoft else SapphireSoft
+                                        )
+                                        StatusPill(
+                                            text = "Radius ${b.radiusMeters}m",
+                                            color = EmeraldSuccess,
+                                            background = EmeraldSoft
+                                        )
                                     }
                                 }
-                                if (activeRole.role == UserRole.SUPER_ADMIN) {
-                                    IconButton(onClick = { onDeleteBranch(b.id) }) {
-                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
+                                Column(horizontalAlignment = Alignment.End) {
+                                    if (hasCoords) {
+                                        IconButton(onClick = {
+                                            LocationHelper.openInGoogleMaps(context, b.latitude, b.longitude, b.name)
+                                        }) {
+                                            Icon(Icons.Outlined.Map, contentDescription = "Open in Google Maps", tint = SapphirePrimary)
+                                        }
+                                    }
+                                    if (b.supervisorPhone.isNotBlank()) {
+                                        IconButton(onClick = { ExternalActions.dialPhone(context, b.supervisorPhone) }) {
+                                            Icon(Icons.Outlined.Call, contentDescription = stringResource(R.string.cd_call_employee), tint = EmeraldSuccess)
+                                        }
+                                    }
+                                    if (activeRole.role == UserRole.SUPER_ADMIN) {
+                                        IconButton(onClick = { onDeleteBranch(b.id) }) {
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
+                                        }
                                     }
                                 }
                             }
@@ -178,7 +235,10 @@ fun AdminBranchesScreen(
                         subtitle = "Direct call option for assigned staff",
                         trailing = if (activeRole.canAddOrEdit) {
                             {
-                                OutlinedButton(onClick = { showAddEmp = true }) {
+                                OutlinedButton(
+                                    onClick = { showAddEmp = true },
+                                    modifier = Modifier.testTag("add_staff_button")
+                                ) {
                                     Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Add Staff")
@@ -197,6 +257,9 @@ fun AdminBranchesScreen(
                     }
                 } else {
                     items(employees, key = { it.id }) { e ->
+                        val meta = listOf(e.departmentName, e.designation, e.branchName)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · ")
                         ErpCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -205,7 +268,7 @@ fun AdminBranchesScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(e.fullName, style = MaterialTheme.typography.titleMedium, color = SlateNavy900)
-                                    Text("${e.designation} · ${e.branchName}", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                                    Text(meta, style = MaterialTheme.typography.bodySmall, color = SlateMuted)
                                     Text(e.phone, style = MonoCodeStyle, color = SapphirePrimary)
                                 }
                                 Button(
@@ -228,7 +291,114 @@ fun AdminBranchesScreen(
                 }
             }
 
-            2 -> {
+            2 -> LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    SectionHeader(
+                        title = "Departments",
+                        subtitle = "${departments.size} configured departments",
+                        trailing = if (activeRole.canAddOrEdit) {
+                            {
+                                OutlinedButton(
+                                    onClick = { showAddDept = true },
+                                    modifier = Modifier.testTag("add_department_button")
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add Dept")
+                                }
+                            }
+                        } else null
+                    )
+                }
+                if (departments.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Outlined.CorporateFare,
+                            title = "No departments added",
+                            body = "Add Security, Housekeeping, Operations, Maintenance, or custom departments."
+                        )
+                    }
+                } else {
+                    items(departments, key = { it.id }) { d ->
+                        ErpCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StatusPill(d.code.ifBlank { "DEPT" }, SapphirePrimary, SapphireSoft)
+                                    Text(d.name, style = MaterialTheme.typography.titleSmall, color = SlateNavy900)
+                                }
+                                if (activeRole.canAddOrEdit) {
+                                    IconButton(onClick = { onDeleteDepartment(d.id) }) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    SectionHeader(
+                        title = "Designations",
+                        subtitle = "${designations.size} job roles linked to departments",
+                        trailing = if (activeRole.canAddOrEdit) {
+                            {
+                                OutlinedButton(
+                                    onClick = { showAddDesig = true },
+                                    modifier = Modifier.testTag("add_designation_button")
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add Role")
+                                }
+                            }
+                        } else null
+                    )
+                }
+                if (designations.isEmpty()) {
+                    item {
+                        EmptyStatePanel(
+                            icon = Icons.Outlined.Badge,
+                            title = "No designations added",
+                            body = "Add multiple designations like Guard, Supervisor, Field Officer, Driver, or Manager."
+                        )
+                    }
+                } else {
+                    items(designations, key = { it.id }) { ds ->
+                        ErpCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(ds.name, style = MaterialTheme.typography.titleSmall, color = SlateNavy900)
+                                    Text(
+                                        ds.departmentName.ifBlank { "All Departments" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SlateMuted
+                                    )
+                                }
+                                if (activeRole.canAddOrEdit) {
+                                    IconButton(onClick = { onDeleteDesignation(ds.id) }) {
+                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            3 -> {
                 var orgName by remember(settings) { mutableStateOf(settings?.orgName ?: "ShiftGuard ERP") }
                 var sosPhone by remember(settings) { mutableStateOf(settings?.emergencyPhone ?: "112") }
                 var sosLabel by remember(settings) { mutableStateOf(settings?.emergencyLabel ?: "Control Room Helpline") }
@@ -238,7 +408,6 @@ fun AdminBranchesScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Emergency Panic Number & APK Sharing
                     item {
                         ErpCard {
                             SectionHeader("Emergency Panic Alarm Number", "Updated number dialed when anyone taps SOS")
@@ -262,7 +431,6 @@ fun AdminBranchesScreen(
                         }
                     }
 
-                    // Easy APK Share
                     item {
                         ErpCard(containerColor = SapphireSoft, borderColor = SapphirePrimary.copy(alpha = 0.25f)) {
                             SectionHeader("Easy APK Share & Distribution", "Send the installed ShiftGuard ERP APK directly to guards & staff")
@@ -281,7 +449,6 @@ fun AdminBranchesScreen(
                         }
                     }
 
-                    // Client / Manager Permissions
                     item {
                         SectionHeader(
                             title = "Client & Manager Access Matrix",
@@ -346,18 +513,53 @@ fun AdminBranchesScreen(
     }
 
     if (showAddBranch) {
+        val scope = rememberCoroutineScope()
         var name by remember { mutableStateOf("") }
         var code by remember { mutableStateOf("BR-${branches.size + 1}") }
         var addr by remember { mutableStateOf("") }
         var city by remember { mutableStateOf("") }
         var supName by remember { mutableStateOf("") }
         var supPhone by remember { mutableStateOf("") }
+        var latText by remember { mutableStateOf("") }
+        var lngText by remember { mutableStateOf("") }
+        var radiusText by remember { mutableStateOf("150") }
+        var isLocating by remember { mutableStateOf(false) }
+        var gpsStatus by remember { mutableStateOf("") }
+
+        val fetchLiveGps: () -> Unit = {
+            scope.launch {
+                isLocating = true
+                gpsStatus = "Acquiring live GPS fix..."
+                LocationHelper.fetchCurrentLocation(context)
+                    .onSuccess { reading ->
+                        latText = String.format(java.util.Locale.US, "%.6f", reading.latitude)
+                        lngText = String.format(java.util.Locale.US, "%.6f", reading.longitude)
+                        gpsStatus = "Live GPS captured (±${reading.accuracyMeters.toInt()}m)"
+                    }
+                    .onFailure { err ->
+                        gpsStatus = err.message ?: "GPS unavailable"
+                    }
+                isLocating = false
+            }
+        }
+
+        val locPermLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) { perms ->
+            val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            if (granted) fetchLiveGps() else gpsStatus = "Location permission denied."
+        }
+
         AlertDialog(
             onDismissRequest = { showAddBranch = false },
             containerColor = Color.White,
-            title = { Text("Add Branch") },
+            title = { Text("Add Branch with Live GPS") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Branch Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Code") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -366,12 +568,93 @@ fun AdminBranchesScreen(
                     OutlinedTextField(value = addr, onValueChange = { addr = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = supName, onValueChange = { supName = it }, label = { Text("Supervisor Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = supPhone, onValueChange = { supPhone = it }, label = { Text("Supervisor Mobile") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (LocationHelper.hasLocationPermission(context)) {
+                                    fetchLiveGps()
+                                } else {
+                                    locPermLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },
+                            enabled = !isLocating,
+                            modifier = Modifier.weight(1f).testTag("capture_branch_gps_button")
+                        ) {
+                            if (isLocating) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Outlined.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isLocating) "Locating..." else "Use Live GPS")
+                        }
+                        val parsedLat = latText.toDoubleOrNull() ?: 0.0
+                        val parsedLng = lngText.toDoubleOrNull() ?: 0.0
+                        if (parsedLat != 0.0 || parsedLng != 0.0) {
+                            IconButton(onClick = {
+                                LocationHelper.openInGoogleMaps(context, parsedLat, parsedLng, name.ifBlank { "Branch Location" })
+                            }) {
+                                Icon(Icons.Outlined.LocationOn, contentDescription = "Open in Google Maps", tint = SapphirePrimary)
+                            }
+                        }
+                    }
+                    if (gpsStatus.isNotBlank()) {
+                        Text(gpsStatus, style = MaterialTheme.typography.bodySmall, color = TealWater)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = latText,
+                            onValueChange = { latText = it },
+                            label = { Text("Latitude") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = lngText,
+                            onValueChange = { lngText = it },
+                            label = { Text("Longitude") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = radiusText,
+                        onValueChange = { radiusText = it.filter(Char::isDigit) },
+                        label = { Text("Geofence Radius (meters)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
             confirmButton = {
                 Button(onClick = {
                     if (name.isNotBlank()) {
-                        onAddBranch(Branch(name = name, code = code, address = addr, city = city, supervisorName = supName, supervisorPhone = supPhone))
+                        onAddBranch(
+                            Branch(
+                                name = name,
+                                code = code,
+                                address = addr,
+                                city = city,
+                                supervisorName = supName,
+                                supervisorPhone = supPhone,
+                                latitude = latText.toDoubleOrNull() ?: 0.0,
+                                longitude = lngText.toDoubleOrNull() ?: 0.0,
+                                radiusMeters = (radiusText.toLongOrNull() ?: 150L).coerceIn(10L, 50000L)
+                            )
+                        )
                         showAddBranch = false
                     }
                 }) { Text("Save Branch") }
@@ -380,19 +663,108 @@ fun AdminBranchesScreen(
         )
     }
 
+    if (showAddDept) {
+        var deptName by remember { mutableStateOf("") }
+        var deptCode by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddDept = false },
+            containerColor = Color.White,
+            title = { Text("Add Department") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = deptName, onValueChange = { deptName = it }, label = { Text("Department Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = deptCode, onValueChange = { deptCode = it }, label = { Text("Short Code (e.g. SEC)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (deptName.isNotBlank()) {
+                        onAddDepartment(Department(name = deptName, code = deptCode.ifBlank { deptName.take(3) }))
+                        showAddDept = false
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showAddDept = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showAddDesig) {
+        var desigName by remember { mutableStateOf("") }
+        var selectedDept by remember { mutableStateOf(departments.firstOrNull()?.name.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { showAddDesig = false },
+            containerColor = Color.White,
+            title = { Text("Add Designation") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = desigName, onValueChange = { desigName = it }, label = { Text("Designation Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (departments.isNotEmpty()) {
+                        PickerDropdownField(
+                            label = "Department",
+                            selectedLabel = selectedDept.ifBlank { "All Departments" },
+                            items = listOf(Department(name = "All Departments")) + departments,
+                            itemLabel = { it.name },
+                            onSelect = { selectedDept = if (it.name == "All Departments") "" else it.name }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (desigName.isNotBlank()) {
+                        onAddDesignation(Designation(name = desigName, departmentName = selectedDept))
+                        showAddDesig = false
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showAddDesig = false }) { Text("Cancel") } }
+        )
+    }
+
     if (showAddEmp) {
         var name by remember { mutableStateOf("") }
-        var desig by remember { mutableStateOf("Security Guard") }
+        var deptName by remember { mutableStateOf(departments.firstOrNull()?.name.orEmpty()) }
+        var desig by remember { mutableStateOf(designations.firstOrNull()?.name ?: "Security Guard") }
         var phone by remember { mutableStateOf("") }
         var branch by remember { mutableStateOf(branches.firstOrNull()) }
+        val filteredDesigs = remember(designations, deptName) {
+            if (deptName.isBlank()) designations
+            else designations.filter { it.departmentName.isBlank() || it.departmentName.equals(deptName, ignoreCase = true) }
+                .ifEmpty { designations }
+        }
+
         AlertDialog(
             onDismissRequest = { showAddEmp = false },
             containerColor = Color.White,
             title = { Text("Add Employee to Directory") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = desig, onValueChange = { desig = it }, label = { Text("Designation") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    if (departments.isNotEmpty()) {
+                        PickerDropdownField(
+                            label = "Department",
+                            selectedLabel = deptName.ifBlank { "Select Department" },
+                            items = departments,
+                            itemLabel = { it.name },
+                            onSelect = { deptName = it.name }
+                        )
+                    } else {
+                        OutlinedTextField(value = deptName, onValueChange = { deptName = it }, label = { Text("Department") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    if (filteredDesigs.isNotEmpty()) {
+                        PickerDropdownField(
+                            label = "Designation",
+                            selectedLabel = desig.ifBlank { "Select Designation" },
+                            items = filteredDesigs,
+                            itemLabel = { it.name },
+                            onSelect = { desig = it.name }
+                        )
+                    } else {
+                        OutlinedTextField(value = desig, onValueChange = { desig = it }, label = { Text("Designation") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
                     OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Mobile Number *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (branches.isNotEmpty()) {
                         PickerDropdownField("Branch", branch?.name ?: "Select Branch", branches, { it.name }, { branch = it })
@@ -402,7 +774,16 @@ fun AdminBranchesScreen(
             confirmButton = {
                 Button(onClick = {
                     if (name.isNotBlank() && phone.isNotBlank()) {
-                        onAddEmployee(Employee(fullName = name, designation = desig, phone = phone, branchId = branch?.id.orEmpty(), branchName = branch?.name ?: "Main Site"))
+                        onAddEmployee(
+                            Employee(
+                                fullName = name,
+                                departmentName = deptName,
+                                designation = desig,
+                                phone = phone,
+                                branchId = branch?.id.orEmpty(),
+                                branchName = branch?.name ?: "Main Site"
+                            )
+                        )
                         showAddEmp = false
                     }
                 }) { Text("Save Staff") }

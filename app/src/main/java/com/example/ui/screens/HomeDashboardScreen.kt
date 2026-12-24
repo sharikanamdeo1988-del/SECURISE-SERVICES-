@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Approval
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.DirectionsCar
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.outlined.WaterDrop
@@ -56,7 +58,10 @@ import com.example.data.GatePass
 import com.example.data.OnboardingRecord
 import com.example.data.PanicAlert
 import com.example.data.PatrolLog
+import com.example.data.SiteVisit
 import com.example.data.TankerLog
+import com.example.data.VisitStatus
+import com.example.data.ApprovalStatus
 import com.example.data.todayDateKey
 import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.ErpCard
@@ -80,7 +85,7 @@ import com.example.ui.theme.TealSoft
 import com.example.ui.theme.TealWater
 
 enum class ErpNavTarget {
-    ATTENDANCE, PATROL, WATER, GATE_PASS, VEHICLES, ONBOARDING, REPORTS, ADMIN_BRANCHES, DIRECTORY
+    ATTENDANCE, PATROL, SITE_VISITS, APPROVALS, WATER, GATE_PASS, VEHICLES, ONBOARDING, REPORTS, ADMIN_BRANCHES, DIRECTORY
 }
 
 @Composable
@@ -91,6 +96,7 @@ fun HomeDashboardScreen(
     branches: List<Branch>,
     attendance: List<AttendanceLog>,
     patrolLogs: List<PatrolLog>,
+    siteVisits: List<SiteVisit>,
     tankers: List<TankerLog>,
     gatePasses: List<GatePass>,
     onboardingRecords: List<OnboardingRecord>,
@@ -106,8 +112,12 @@ fun HomeDashboardScreen(
     val todayPatrols = patrolLogs.count { it.dateKey == today }
     val todayTankers = tankers.count { it.dateKey == today }
     val todayLiters = tankers.filter { it.dateKey == today }.sumOf { it.capacityLiters }
-    val pendingPasses = gatePasses.count { it.approvalStatus == "PENDING" }
+    val pendingPasses = gatePasses.count { it.approvalStatus == ApprovalStatus.PENDING.name }
     val pendingOnboarding = onboardingRecords.count { it.status == "PENDING_APPROVAL" }
+    val pendingVisits = siteVisits.count {
+        it.visitStatus == VisitStatus.COMPLETED.name && it.approvalStatus == ApprovalStatus.PENDING.name
+    }
+    val totalPendingApprovals = pendingPasses + pendingOnboarding + pendingVisits
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -317,11 +327,26 @@ fun HomeDashboardScreen(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    ModuleQuickTile(Icons.Outlined.Route, "Site Visits & KM", "Auto odometer & checklist", TealWater, TealSoft, Modifier.weight(1f)) {
+                        onNavigate(ErpNavTarget.SITE_VISITS)
+                    }
+                    ModuleQuickTile(
+                        Icons.Outlined.Approval,
+                        "Approvals Panel",
+                        if (totalPendingApprovals > 0) "$totalPendingApprovals pending review" else "Passes, joining & visits",
+                        if (totalPendingApprovals > 0) AmberWarning else SapphirePrimary,
+                        if (totalPendingApprovals > 0) AmberSoft else SapphireSoft,
+                        Modifier.weight(1f)
+                    ) {
+                        onNavigate(ErpNavTarget.APPROVALS)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     ModuleQuickTile(Icons.Outlined.Call, "Branch Directory", "Direct call staff", EmeraldSuccess, EmeraldSoft, Modifier.weight(1f)) {
                         onNavigate(ErpNavTarget.DIRECTORY)
                     }
                     if (activeRole.canDownloadReports) {
-                        ModuleQuickTile(Icons.Outlined.PictureAsPdf, "Reports Center", "7 PDF & Excel exports", CrimsonAlert, CrimsonSoft, Modifier.weight(1f)) {
+                        ModuleQuickTile(Icons.Outlined.PictureAsPdf, "Reports Center", "8 PDF & Excel exports", CrimsonAlert, CrimsonSoft, Modifier.weight(1f)) {
                             onNavigate(ErpNavTarget.REPORTS)
                         }
                     } else {

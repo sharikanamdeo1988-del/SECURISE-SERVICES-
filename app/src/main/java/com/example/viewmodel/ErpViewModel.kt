@@ -9,6 +9,8 @@ import com.example.data.AppMode
 import com.example.data.AttendanceLog
 import com.example.data.AttendanceStatus
 import com.example.data.Branch
+import com.example.data.Department
+import com.example.data.Designation
 import com.example.data.Employee
 import com.example.data.ErpDataSource
 import com.example.data.GatePass
@@ -19,8 +21,10 @@ import com.example.data.PanicAlert
 import com.example.data.PatrolArea
 import com.example.data.PatrolLog
 import com.example.data.RegisteredVehicle
+import com.example.data.SiteVisit
 import com.example.data.TankerLog
 import com.example.data.UserRole
+import com.example.data.VisitChecklistItem
 import com.example.data.WaterMotorLog
 import com.example.data.WaterSchedule
 import com.example.data.WorkShift
@@ -65,6 +69,8 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initial)
 
     val orgSettings: StateFlow<OrgSettings?> = repo.observeOrgSettings().safeState(null)
+    val departments: StateFlow<List<Department>> = repo.observeDepartments().safeState(emptyList())
+    val designations: StateFlow<List<Designation>> = repo.observeDesignations().safeState(emptyList())
     val branches: StateFlow<List<Branch>> = repo.observeBranches().safeState(emptyList())
     val accessRoles: StateFlow<List<AccessRole>> = repo.observeAccessRoles().safeState(emptyList())
     val employees: StateFlow<List<Employee>> = repo.observeEmployees().safeState(emptyList())
@@ -72,6 +78,8 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
     val attendance: StateFlow<List<AttendanceLog>> = repo.observeAttendance().safeState(emptyList())
     val patrolAreas: StateFlow<List<PatrolArea>> = repo.observePatrolAreas().safeState(emptyList())
     val patrolLogs: StateFlow<List<PatrolLog>> = repo.observePatrolLogs().safeState(emptyList())
+    val visitChecklists: StateFlow<List<VisitChecklistItem>> = repo.observeVisitChecklists().safeState(emptyList())
+    val siteVisits: StateFlow<List<SiteVisit>> = repo.observeSiteVisits().safeState(emptyList())
     val tankers: StateFlow<List<TankerLog>> = repo.observeTankers().safeState(emptyList())
     val waterLogs: StateFlow<List<WaterMotorLog>> = repo.observeWaterLogs().safeState(emptyList())
     val waterSchedules: StateFlow<List<WaterSchedule>> = repo.observeWaterSchedules().safeState(emptyList())
@@ -131,6 +139,12 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
             repo.saveOrgSettings(orgName, emergencyPhone, emergencyLabel)
         }
 
+    fun addDepartment(d: Department) = runMutation("Department added.") { repo.addDepartment(d) }
+    fun deleteDepartment(id: String) = runMutation("Department removed.") { repo.deleteDepartment(id) }
+
+    fun addDesignation(d: Designation) = runMutation("Designation added.") { repo.addDesignation(d) }
+    fun deleteDesignation(id: String) = runMutation("Designation removed.") { repo.deleteDesignation(id) }
+
     fun addBranch(b: Branch) = runMutation("Branch added.") { repo.addBranch(b) }
     fun deleteBranch(id: String) = runMutation("Branch removed.") { repo.deleteBranch(id) }
 
@@ -148,18 +162,40 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
     fun punchIn(
         employeeId: String,
         employeeName: String,
+        departmentName: String = "",
+        designation: String = "",
         branchId: String,
         branchName: String,
         shiftId: String,
         shiftName: String,
         notes: String,
-        status: AttendanceStatus = AttendanceStatus.ON_DUTY
-    ) = runMutation("Punched in: $employeeName") {
-        repo.punchIn(employeeId, employeeName, branchId, branchName, shiftId, shiftName, notes, status)
+        status: AttendanceStatus = AttendanceStatus.ON_DUTY,
+        lat: Double = 0.0,
+        lng: Double = 0.0,
+        distanceMeters: Long = -1L,
+        geofenceOk: Boolean = true,
+        selfiePath: String = ""
+    ) = runMutation(
+        if (geofenceOk) "Punched in: $employeeName" else "Punched in (outside radius): $employeeName"
+    ) {
+        repo.punchIn(
+            employeeId, employeeName, departmentName, designation,
+            branchId, branchName, shiftId, shiftName, notes, status,
+            lat, lng, distanceMeters, geofenceOk, selfiePath
+        )
     }
 
-    fun punchOut(log: AttendanceLog, notes: String = log.notes) =
-        runMutation("Punched out: ${log.employeeName}") { repo.punchOut(log, notes) }
+    fun punchOut(
+        log: AttendanceLog,
+        notes: String = log.notes,
+        lat: Double = 0.0,
+        lng: Double = 0.0,
+        distanceMeters: Long = -1L,
+        geofenceOk: Boolean = true,
+        selfiePath: String = ""
+    ) = runMutation("Punched out: ${log.employeeName}") {
+        repo.punchOut(log, notes, lat, lng, distanceMeters, geofenceOk, selfiePath)
+    }
 
     fun deleteAttendance(id: String) = runMutation("Attendance record deleted.") { repo.deleteAttendance(id) }
 
@@ -168,6 +204,28 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
 
     fun logPatrolCheckIn(p: PatrolLog) = runMutation("Patrol check-in logged for ${p.areaName}.") { repo.logPatrolCheckIn(p) }
     fun deletePatrolLog(id: String) = runMutation("Patrol log deleted.") { repo.deletePatrolLog(id) }
+
+    fun addVisitChecklistItem(item: VisitChecklistItem) =
+        runMutation("Checklist item added.") { repo.addVisitChecklistItem(item) }
+    fun deleteVisitChecklistItem(id: String) =
+        runMutation("Checklist item removed.") { repo.deleteVisitChecklistItem(id) }
+
+    fun startSiteVisit(v: SiteVisit) =
+        runMutation("Site visit started at ${v.branchName}.") { repo.startSiteVisit(v) }
+    fun completeSiteVisit(
+        visit: SiteVisit,
+        endOdometerKm: Double,
+        endPhotoPath: String,
+        endLat: Double,
+        endLng: Double,
+        checklistResults: List<String>,
+        remarks: String
+    ) = runMutation("Site visit completed & sent for approval.") {
+        repo.completeSiteVisit(visit, endOdometerKm, endPhotoPath, endLat, endLng, checklistResults, remarks)
+    }
+    fun updateSiteVisitApproval(id: String, status: ApprovalStatus, approvedBy: String, note: String = "") =
+        runMutation("Site visit marked ${status.label}.") { repo.updateSiteVisitApproval(id, status, approvedBy, note) }
+    fun deleteSiteVisit(id: String) = runMutation("Site visit deleted.") { repo.deleteSiteVisit(id) }
 
     fun addTankerLog(t: TankerLog) = runMutation("Water tanker Trip #${t.tripNumber} logged.") { repo.addTankerLog(t) }
     fun markTankerTimeOut(id: String) = runMutation("Tanker Time-Out recorded.") { repo.markTankerTimeOut(id) }

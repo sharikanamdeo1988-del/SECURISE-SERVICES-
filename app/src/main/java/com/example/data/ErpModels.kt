@@ -110,6 +110,16 @@ enum class OnboardingStatus(val label: String) {
     }
 }
 
+enum class VisitStatus(val label: String) {
+    IN_PROGRESS("In Progress"),
+    COMPLETED("Completed");
+
+    companion object {
+        fun fromRaw(raw: String): VisitStatus =
+            entries.firstOrNull { it.name == raw } ?: IN_PROGRESS
+    }
+}
+
 @Keep
 @IgnoreExtraProperties
 data class OrgSettings(
@@ -117,6 +127,26 @@ data class OrgSettings(
     val orgName: String = "ShiftGuard ERP",
     val emergencyPhone: String = "",
     val emergencyLabel: String = "Control Room Helpline",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Department(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val code: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Designation(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val departmentName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -131,6 +161,9 @@ data class Branch(
     val city: String = "",
     val supervisorName: String = "",
     val supervisorPhone: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val radiusMeters: Long = 100L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -156,6 +189,7 @@ data class Employee(
     @DocumentId val id: String = "",
     val employeeCode: String = "",
     val fullName: String = "",
+    val departmentName: String = "",
     val designation: String = "",
     val phone: String = "",
     val email: String = "",
@@ -175,6 +209,7 @@ data class WorkShift(
     val name: String = "",
     val startTime: String = "09:00",
     val endTime: String = "18:00",
+    val dutyHours: Double = 8.0,
     val graceMinutes: Long = 15L,
     val nightShift: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -187,6 +222,8 @@ data class AttendanceLog(
     @DocumentId val id: String = "",
     val employeeId: String = "",
     val employeeName: String = "",
+    val departmentName: String = "",
+    val designation: String = "",
     val branchId: String = "",
     val branchName: String = "",
     val shiftId: String = "",
@@ -197,6 +234,16 @@ data class AttendanceLog(
     val durationMinutes: Long = 0L,
     val status: String = AttendanceStatus.ON_DUTY.name,
     val notes: String = "",
+    val punchInLat: Double = 0.0,
+    val punchInLng: Double = 0.0,
+    val punchInDistanceMeters: Long = -1L,
+    val punchInGeofenceOk: Boolean = true,
+    val punchInSelfiePath: String = "",
+    val punchOutLat: Double = 0.0,
+    val punchOutLng: Double = 0.0,
+    val punchOutDistanceMeters: Long = -1L,
+    val punchOutGeofenceOk: Boolean = true,
+    val punchOutSelfiePath: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -230,6 +277,48 @@ data class PatrolLog(
     val status: String = PatrolStatus.VERIFIED.name,
     val remarks: String = "",
     val photoPath: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class VisitChecklistItem(
+    @DocumentId val id: String = "",
+    val branchId: String = "",
+    val branchName: String = "",
+    val title: String = "",
+    val required: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SiteVisit(
+    @DocumentId val id: String = "",
+    val branchId: String = "",
+    val branchName: String = "",
+    val visitorName: String = "",
+    val purpose: String = "",
+    val dateKey: String = "",
+    val startTimeMs: Long = 0L,
+    val endTimeMs: Long = 0L,
+    val startOdometerKm: Double = 0.0,
+    val endOdometerKm: Double = 0.0,
+    val distanceKm: Double = 0.0,
+    val startPhotoPath: String = "",
+    val endPhotoPath: String = "",
+    val startLat: Double = 0.0,
+    val startLng: Double = 0.0,
+    val endLat: Double = 0.0,
+    val endLng: Double = 0.0,
+    val checklistResults: List<String> = emptyList(),
+    val remarks: String = "",
+    val visitStatus: String = VisitStatus.IN_PROGRESS.name,
+    val approvalStatus: String = ApprovalStatus.PENDING.name,
+    val approvalNote: String = "",
+    val approvedBy: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -336,6 +425,7 @@ data class OnboardingRecord(
     val fullName: String = "",
     val phone: String = "",
     val email: String = "",
+    val departmentName: String = "",
     val designation: String = "",
     val branchId: String = "",
     val branchName: String = "",
@@ -397,5 +487,26 @@ data class ActiveSessionRole(
 ) {
     val canDownloadReports: Boolean get() = permission.canDownload || role == UserRole.SUPER_ADMIN
     val canAddOrEdit: Boolean get() = permission.canEdit || role == UserRole.SUPER_ADMIN
+    val canApprove: Boolean get() = role == UserRole.SUPER_ADMIN || role == UserRole.MANAGER || permission == AccessPermission.FULL_ACCESS || permission == AccessPermission.BRANCH_EDITOR
     val isBranchRestricted: Boolean get() = (role == UserRole.CLIENT || role == UserRole.MANAGER) && assignedBranchId.isNotBlank()
+}
+
+fun calculateDutyHours(startTime: String, endTime: String): Double {
+    val s = startTime.trim().split(":")
+    val e = endTime.trim().split(":")
+    if (s.size != 2 || e.size != 2) return 8.0
+    val sh = s[0].toIntOrNull() ?: return 8.0
+    val sm = s[1].toIntOrNull() ?: return 8.0
+    val eh = e[0].toIntOrNull() ?: return 8.0
+    val em = e[1].toIntOrNull() ?: return 8.0
+    var diffMins = (eh * 60 + em) - (sh * 60 + sm)
+    if (diffMins <= 0) diffMins += 24 * 60
+    return kotlin.math.round((diffMins / 60.0) * 10.0) / 10.0
+}
+
+fun formatDurationHoursMins(totalMinutes: Long): String {
+    val safe = totalMinutes.coerceAtLeast(0L)
+    val h = safe / 60L
+    val m = safe % 60L
+    return "${h}h ${m}m"
 }

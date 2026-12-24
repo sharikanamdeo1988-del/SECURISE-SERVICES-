@@ -26,11 +26,29 @@ service cloud.firestore {
     function isNonNegNum(val) {
       return (val is int || val is float) && val >= 0;
     }
+    function isOptNumRange(data, key, minVal, maxVal) {
+      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= minVal && data[key] <= maxVal);
+    }
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
 
     function isValidOrgSettings(d) {
       return isStr(d.orgName, 120) && d.orgName.size() >= 1 &&
              isStr(d.emergencyPhone, 30) && d.emergencyPhone.size() >= 3 &&
              isStr(d.emergencyLabel, 80) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidDepartment(d) {
+      return isStr(d.name, 100) && d.name.size() >= 1 &&
+             isOptStr(d, 'code', 30) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidDesignation(d) {
+      return isStr(d.name, 100) && d.name.size() >= 1 &&
+             isOptStr(d, 'departmentName', 100) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
@@ -41,6 +59,9 @@ service cloud.firestore {
              isStr(d.city, 80) &&
              isStr(d.supervisorName, 100) &&
              isStr(d.supervisorPhone, 30) &&
+             isOptNumRange(d, 'latitude', -90, 90) &&
+             isOptNumRange(d, 'longitude', -180, 180) &&
+             isOptNumRange(d, 'radiusMeters', 0, 50000) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
@@ -58,6 +79,7 @@ service cloud.firestore {
     function isValidEmployee(d) {
       return isStr(d.employeeCode, 40) &&
              isStr(d.fullName, 120) && d.fullName.size() >= 1 &&
+             isOptStr(d, 'departmentName', 100) &&
              isStr(d.designation, 100) &&
              isStr(d.phone, 30) &&
              isOptStr(d, 'email', 160) &&
@@ -73,6 +95,7 @@ service cloud.firestore {
       return isStr(d.name, 80) && d.name.size() >= 1 &&
              isStr(d.startTime, 20) &&
              isStr(d.endTime, 20) &&
+             isOptNumRange(d, 'dutyHours', 0, 24) &&
              isNonNegNum(d.graceMinutes) && d.graceMinutes <= 240 &&
              d.nightShift is bool &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
@@ -81,6 +104,8 @@ service cloud.firestore {
     function isValidAttendance(d) {
       return isStr(d.employeeId, 128) &&
              isStr(d.employeeName, 120) && d.employeeName.size() >= 1 &&
+             isOptStr(d, 'departmentName', 100) &&
+             isOptStr(d, 'designation', 100) &&
              isStr(d.branchId, 128) &&
              isStr(d.branchName, 120) &&
              isOptStr(d, 'shiftId', 128) &&
@@ -91,6 +116,16 @@ service cloud.firestore {
              isNonNegNum(d.durationMinutes) &&
              d.status in ['ON_DUTY', 'PRESENT', 'LATE', 'COMPLETED'] &&
              isOptStr(d, 'notes', 300) &&
+             isOptNumRange(d, 'punchInLat', -90, 90) &&
+             isOptNumRange(d, 'punchInLng', -180, 180) &&
+             isOptNumRange(d, 'punchInDistanceMeters', -1, 10000000) &&
+             isOptBool(d, 'punchInGeofenceOk') &&
+             isOptStr(d, 'punchInSelfiePath', 500) &&
+             isOptNumRange(d, 'punchOutLat', -90, 90) &&
+             isOptNumRange(d, 'punchOutLng', -180, 180) &&
+             isOptNumRange(d, 'punchOutDistanceMeters', -1, 10000000) &&
+             isOptBool(d, 'punchOutGeofenceOk') &&
+             isOptStr(d, 'punchOutSelfiePath', 500) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
@@ -116,6 +151,40 @@ service cloud.firestore {
              d.status in ['VERIFIED', 'ISSUE_REPORTED'] &&
              isOptStr(d, 'remarks', 400) &&
              isOptStr(d, 'photoPath', 500) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidVisitChecklist(d) {
+      return isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.title, 200) && d.title.size() >= 1 &&
+             isOptBool(d, 'required') &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidSiteVisit(d) {
+      return isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.visitorName, 120) && d.visitorName.size() >= 1 &&
+             isOptStr(d, 'purpose', 250) &&
+             isStr(d.dateKey, 20) &&
+             isNonNegNum(d.startTimeMs) &&
+             isNonNegNum(d.endTimeMs) &&
+             isNonNegNum(d.startOdometerKm) && d.startOdometerKm <= 9999999 &&
+             isNonNegNum(d.endOdometerKm) && d.endOdometerKm <= 9999999 &&
+             isNonNegNum(d.distanceKm) && d.distanceKm <= 999999 &&
+             isOptStr(d, 'startPhotoPath', 500) &&
+             isOptStr(d, 'endPhotoPath', 500) &&
+             isOptNumRange(d, 'startLat', -90, 90) &&
+             isOptNumRange(d, 'startLng', -180, 180) &&
+             isOptNumRange(d, 'endLat', -90, 90) &&
+             isOptNumRange(d, 'endLng', -180, 180) &&
+             (!('checklistResults' in d) || (d.checklistResults is list && d.checklistResults.size() <= 40 && (d.checklistResults.size() == 0 || d.checklistResults[0] is string))) &&
+             isOptStr(d, 'remarks', 400) &&
+             d.visitStatus in ['IN_PROGRESS', 'COMPLETED'] &&
+             d.approvalStatus in ['PENDING', 'APPROVED', 'DECLINED'] &&
+             isOptStr(d, 'approvalNote', 300) &&
+             isOptStr(d, 'approvedBy', 120) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
@@ -198,6 +267,7 @@ service cloud.firestore {
              isStr(d.fullName, 120) && d.fullName.size() >= 1 &&
              isStr(d.phone, 30) &&
              isOptStr(d, 'email', 160) &&
+             isOptStr(d, 'departmentName', 100) &&
              isStr(d.designation, 100) &&
              isStr(d.branchId, 128) &&
              isStr(d.branchName, 120) &&
@@ -265,17 +335,45 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(settingId);
       }
 
+      match /departments/{deptId} {
+        allow get: if isOwner(userId) && isValidId(deptId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(deptId) &&
+                         incoming().keys().hasAll(['name', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'code', 'createdAt', 'updatedAt']) &&
+                         isValidDepartment(incoming());
+        allow update: if isOwner(userId) && isValidId(deptId) &&
+                         isValidDepartment(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(deptId);
+      }
+
+      match /designations/{desigId} {
+        allow get: if isOwner(userId) && isValidId(desigId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(desigId) &&
+                         incoming().keys().hasAll(['name', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'departmentName', 'createdAt', 'updatedAt']) &&
+                         isValidDesignation(incoming());
+        allow update: if isOwner(userId) && isValidId(desigId) &&
+                         isValidDesignation(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'departmentName', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(desigId);
+      }
+
       match /branches/{branchId} {
         allow get: if isOwner(userId) && isValidId(branchId);
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(branchId) &&
                          incoming().keys().hasAll(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'latitude', 'longitude', 'radiusMeters', 'createdAt', 'updatedAt']) &&
                          isValidBranch(incoming());
         allow update: if isOwner(userId) && isValidId(branchId) &&
                          isValidBranch(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'latitude', 'longitude', 'radiusMeters', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(branchId);
       }
 
@@ -298,12 +396,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(employeeId) &&
                          incoming().keys().hasAll(['employeeCode', 'fullName', 'designation', 'phone', 'branchId', 'branchName', 'active', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'createdAt', 'updatedAt']) &&
                          isValidEmployee(incoming());
         allow update: if isOwner(userId) && isValidId(employeeId) &&
                          isValidEmployee(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeCode', 'fullName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(employeeId);
       }
 
@@ -312,12 +410,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(shiftId) &&
                          incoming().keys().hasAll(['name', 'startTime', 'endTime', 'graceMinutes', 'nightShift', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'startTime', 'endTime', 'graceMinutes', 'nightShift', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'startTime', 'endTime', 'dutyHours', 'graceMinutes', 'nightShift', 'createdAt', 'updatedAt']) &&
                          isValidWorkShift(incoming());
         allow update: if isOwner(userId) && isValidId(shiftId) &&
                          isValidWorkShift(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startTime', 'endTime', 'graceMinutes', 'nightShift', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startTime', 'endTime', 'dutyHours', 'graceMinutes', 'nightShift', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(shiftId);
       }
 
@@ -326,12 +424,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(attendanceId) &&
                          incoming().keys().hasAll(['employeeId', 'employeeName', 'branchId', 'branchName', 'shiftName', 'dateKey', 'punchInMs', 'punchOutMs', 'durationMinutes', 'status', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['employeeId', 'employeeName', 'branchId', 'branchName', 'shiftId', 'shiftName', 'dateKey', 'punchInMs', 'punchOutMs', 'durationMinutes', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeId', 'employeeName', 'departmentName', 'designation', 'branchId', 'branchName', 'shiftId', 'shiftName', 'dateKey', 'punchInMs', 'punchOutMs', 'durationMinutes', 'status', 'notes', 'punchInLat', 'punchInLng', 'punchInDistanceMeters', 'punchInGeofenceOk', 'punchInSelfiePath', 'punchOutLat', 'punchOutLng', 'punchOutDistanceMeters', 'punchOutGeofenceOk', 'punchOutSelfiePath', 'createdAt', 'updatedAt']) &&
                          isValidAttendance(incoming());
         allow update: if isOwner(userId) && isValidId(attendanceId) &&
                          isValidAttendance(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['punchOutMs', 'durationMinutes', 'status', 'notes', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['punchOutMs', 'durationMinutes', 'status', 'notes', 'punchOutLat', 'punchOutLng', 'punchOutDistanceMeters', 'punchOutGeofenceOk', 'punchOutSelfiePath', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(attendanceId);
       }
 
@@ -361,6 +459,34 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks', 'photoPath', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      match /visitChecklists/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(itemId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'title', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'title', 'required', 'createdAt', 'updatedAt']) &&
+                         isValidVisitChecklist(incoming());
+        allow update: if isOwner(userId) && isValidId(itemId) &&
+                         isValidVisitChecklist(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'required', 'branchId', 'branchName', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(itemId);
+      }
+
+      match /siteVisits/{visitId} {
+        allow get: if isOwner(userId) && isValidId(visitId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(visitId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'visitorName', 'dateKey', 'startTimeMs', 'endTimeMs', 'startOdometerKm', 'endOdometerKm', 'distanceKm', 'visitStatus', 'approvalStatus', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'visitorName', 'purpose', 'dateKey', 'startTimeMs', 'endTimeMs', 'startOdometerKm', 'endOdometerKm', 'distanceKm', 'startPhotoPath', 'endPhotoPath', 'startLat', 'startLng', 'endLat', 'endLng', 'checklistResults', 'remarks', 'visitStatus', 'approvalStatus', 'approvalNote', 'approvedBy', 'createdAt', 'updatedAt']) &&
+                         isValidSiteVisit(incoming());
+        allow update: if isOwner(userId) && isValidId(visitId) &&
+                         isValidSiteVisit(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['endTimeMs', 'endOdometerKm', 'distanceKm', 'endPhotoPath', 'endLat', 'endLng', 'checklistResults', 'remarks', 'visitStatus', 'approvalStatus', 'approvalNote', 'approvedBy', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(visitId);
       }
 
       match /tankers/{tankerId} {
@@ -438,12 +564,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(onboardingId) &&
                          incoming().keys().hasAll(['employeeCode', 'fullName', 'phone', 'designation', 'branchId', 'branchName', 'aadhaarNo', 'panNo', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'status', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'phone', 'email', 'designation', 'branchId', 'branchName', 'bloodGroup', 'dob', 'prevCompany', 'prevRole', 'prevExperience', 'leavingReason', 'aadhaarNo', 'panNo', 'uanNo', 'esicNo', 'familyMembers', 'rel1Name', 'rel1Phone', 'rel1Address', 'rel2Name', 'rel2Phone', 'rel2Address', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'aadhaarPhotoPath', 'panPhotoPath', 'educationPhotoPath', 'policePhotoPath', 'bankPhotoPath', 'profilePhotoPath', 'empSigPath', 'officerSigPath', 'status', 'approvedBy', 'remarks', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'phone', 'email', 'departmentName', 'designation', 'branchId', 'branchName', 'bloodGroup', 'dob', 'prevCompany', 'prevRole', 'prevExperience', 'leavingReason', 'aadhaarNo', 'panNo', 'uanNo', 'esicNo', 'familyMembers', 'rel1Name', 'rel1Phone', 'rel1Address', 'rel2Name', 'rel2Phone', 'rel2Address', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'aadhaarPhotoPath', 'panPhotoPath', 'educationPhotoPath', 'policePhotoPath', 'bankPhotoPath', 'profilePhotoPath', 'empSigPath', 'officerSigPath', 'status', 'approvedBy', 'remarks', 'createdAt', 'updatedAt']) &&
                          isValidOnboarding(incoming());
         allow update: if isOwner(userId) && isValidId(onboardingId) &&
                          isValidOnboarding(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'designation', 'branchId', 'branchName', 'bloodGroup', 'dob', 'prevCompany', 'prevRole', 'prevExperience', 'leavingReason', 'aadhaarNo', 'panNo', 'uanNo', 'esicNo', 'familyMembers', 'rel1Name', 'rel1Phone', 'rel1Address', 'rel2Name', 'rel2Phone', 'rel2Address', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'aadhaarPhotoPath', 'panPhotoPath', 'educationPhotoPath', 'policePhotoPath', 'bankPhotoPath', 'profilePhotoPath', 'empSigPath', 'officerSigPath', 'status', 'approvedBy', 'remarks', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'departmentName', 'designation', 'branchId', 'branchName', 'bloodGroup', 'dob', 'prevCompany', 'prevRole', 'prevExperience', 'leavingReason', 'aadhaarNo', 'panNo', 'uanNo', 'esicNo', 'familyMembers', 'rel1Name', 'rel1Phone', 'rel1Address', 'rel2Name', 'rel2Phone', 'rel2Address', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'aadhaarPhotoPath', 'panPhotoPath', 'educationPhotoPath', 'policePhotoPath', 'bankPhotoPath', 'profilePhotoPath', 'empSigPath', 'officerSigPath', 'status', 'approvedBy', 'remarks', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(onboardingId);
       }
 

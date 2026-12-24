@@ -16,9 +16,11 @@ import com.example.data.AttendanceLog
 import com.example.data.GatePass
 import com.example.data.OnboardingRecord
 import com.example.data.PatrolLog
+import com.example.data.SiteVisit
 import com.example.data.TankerLog
 import com.example.data.WaterMotorLog
 import com.example.data.formatDateTime
+import com.example.data.formatDurationHoursMins
 import com.example.data.formatTimeOnly
 import java.io.File
 import java.io.FileOutputStream
@@ -44,30 +46,78 @@ object ReportExporter {
     private const val PAGE_HEIGHT = 595
     private const val MARGIN = 32f
 
-    fun buildAttendanceReport(orgName: String, branchLabel: String, logs: List<AttendanceLog>): ReportTable {
+    fun buildAttendanceReport(
+        orgName: String,
+        branchLabel: String,
+        logs: List<AttendanceLog>,
+        filterSummary: String = ""
+    ): ReportTable {
         val totalMins = logs.sumOf { it.durationMinutes }
         val active = logs.count { it.punchOutMs == 0L }
+        val uniqueEmp = logs.map { it.employeeName.lowercase(Locale.US) }.distinct().size
+        val subtitleFilter = if (filterSummary.isNotBlank()) " · $filterSummary" else ""
         return ReportTable(
             title = "Employee Attendance Report",
-            subtitle = "$orgName · Branch: $branchLabel · Generated ${timestampNow()}",
+            subtitle = "$orgName · Branch: $branchLabel$subtitleFilter · Generated ${timestampNow()}",
             fileSlug = "attendance_report",
             kpis = listOf(
                 "Total Records" to logs.size.toString(),
-                "Currently On Duty" to active.toString(),
-                "Total Hours" to String.format(Locale.US, "%.1f hrs", totalMins / 60.0)
+                "Employees" to uniqueEmp.toString(),
+                "On Duty" to active.toString(),
+                "Total Hours" to formatDurationHoursMins(totalMins)
             ),
-            headers = listOf("Date", "Employee", "Branch", "Shift", "Punch In", "Punch Out", "Mins", "Status"),
-            columnWeights = listOf(1.1f, 1.8f, 1.5f, 1.2f, 1.1f, 1.1f, 0.7f, 1.1f),
+            headers = listOf("Date", "Employee", "Dept / Desig", "Branch", "Shift", "In / Out", "Hours", "Geo / Status"),
+            columnWeights = listOf(0.95f, 1.5f, 1.4f, 1.25f, 1.0f, 1.35f, 0.75f, 1.2f),
             rows = logs.map {
+                val roleMeta = listOf(it.departmentName, it.designation).filter { s -> s.isNotBlank() }.joinToString(" · ").ifBlank { "—" }
+                val inOut = "${formatTimeOnly(it.punchInMs)} - ${if (it.punchOutMs > 0L) formatTimeOnly(it.punchOutMs) else "Active"}"
+                val geoTag = when {
+                    it.punchInDistanceMeters >= 0L -> if (it.punchInGeofenceOk) "In (${it.punchInDistanceMeters}m)" else "Out (${it.punchInDistanceMeters}m)"
+                    else -> it.status
+                }
                 listOf(
                     it.dateKey,
                     it.employeeName,
+                    roleMeta,
                     it.branchName,
                     it.shiftName,
-                    formatTimeOnly(it.punchInMs),
-                    if (it.punchOutMs > 0L) formatTimeOnly(it.punchOutMs) else "Active",
-                    it.durationMinutes.toString(),
-                    it.status
+                    inOut,
+                    if (it.punchOutMs > 0L) formatDurationHoursMins(it.durationMinutes) else "Active",
+                    "$geoTag · ${it.status}"
+                )
+            }
+        )
+    }
+
+    fun buildSiteVisitReport(orgName: String, branchLabel: String, visits: List<SiteVisit>): ReportTable {
+        val totalKm = visits.sumOf { it.distanceKm }
+        val completed = visits.count { it.visitStatus == "COMPLETED" }
+        val approved = visits.count { it.approvalStatus == "APPROVED" }
+        return ReportTable(
+            title = "Site Visits & Meter KM Report",
+            subtitle = "$orgName · Branch: $branchLabel · Generated ${timestampNow()}",
+            fileSlug = "site_visits_km_report",
+            kpis = listOf(
+                "Total Visits" to visits.size.toString(),
+                "Completed" to completed.toString(),
+                "Approved" to approved.toString(),
+                "Total Distance" to String.format(Locale.US, "%.1f km", totalKm)
+            ),
+            headers = listOf("Date", "Branch", "Officer", "Purpose", "Start KM", "End KM", "Total KM", "Checklist", "Approval"),
+            columnWeights = listOf(0.95f, 1.3f, 1.2f, 1.2f, 0.85f, 0.85f, 0.85f, 1.1f, 0.95f),
+            rows = visits.map {
+                val doneCount = it.checklistResults.count { c -> c.startsWith("✓") || c.startsWith("[OK]") }
+                val checkSummary = if (it.checklistResults.isEmpty()) "—" else "$doneCount/${it.checklistResults.size} OK"
+                listOf(
+                    it.dateKey,
+                    it.branchName,
+                    it.visitorName,
+                    it.purpose.ifBlank { "—" },
+                    String.format(Locale.US, "%.1f", it.startOdometerKm),
+                    if (it.endTimeMs > 0L) String.format(Locale.US, "%.1f", it.endOdometerKm) else "Active",
+                    if (it.endTimeMs > 0L) String.format(Locale.US, "%.1f", it.distanceKm) else "—",
+                    checkSummary,
+                    it.approvalStatus
                 )
             }
         )
