@@ -1,0 +1,182 @@
+package com.example.util
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.core.content.FileProvider
+import com.example.data.GatePass
+import com.example.data.formatDateTime
+import java.io.File
+import java.io.FileOutputStream
+
+object ExternalActions {
+
+    fun dialPhone(context: Context, phone: String): Boolean {
+        val cleaned = phone.trim().filter { it.isDigit() || it == '+' }
+        if (cleaned.isEmpty()) return false
+        return runCatching {
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleaned")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun triggerPanicVibration(context: Context) {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(
+                    VibrationEffect.createWaveform(longArrayOf(0, 280, 120, 280, 120, 400), -1)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(500)
+            }
+        }
+    }
+
+    fun sendGatePassViaWhatsApp(context: Context, pass: GatePass, orgName: String) {
+        val message = buildString {
+            appendLine("*$orgName — Gate Pass Approval Request*")
+            appendLine("Pass Code: *${pass.passCode}*")
+            appendLine("Type: ${pass.passType}")
+            appendLine("Visitor: *${pass.visitorName}* (${pass.visitorPhone})")
+            if (pass.company.isNotBlank()) appendLine("Company/Vendor: ${pass.company}")
+            if (pass.vehicleNo.isNotBlank()) appendLine("Vehicle No: ${pass.vehicleNo}")
+            appendLine("Purpose: ${pass.purpose}")
+            appendLine("Branch: ${pass.branchName}")
+            appendLine("Meeting With: ${pass.hostName}")
+            appendLine("Entry Time: ${formatDateTime(pass.timeInMs)}")
+            appendLine()
+            appendLine("No app download or login needed.")
+            appendLine("Please reply to this WhatsApp message:")
+            appendLine("✅ *APPROVE ${pass.passCode}*")
+            appendLine("❌ *DECLINE ${pass.passCode}*")
+        }
+
+        val digits = pass.hostPhone.filter { it.isDigit() }
+        val normalizedPhone = when {
+            digits.length == 10 -> "91$digits"
+            digits.isNotEmpty() -> digits
+            else -> ""
+        }
+
+        // First try direct WhatsApp deep link so it lands directly in host's chat
+        if (normalizedPhone.isNotEmpty()) {
+            val encoded = Uri.encode(message)
+            val waUrl = "https://api.whatsapp.com/send?phone=$normalizedPhone&text=$encoded"
+            val directIntent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (directIntent.resolveActivity(context.packageManager) != null) {
+                runCatching {
+                    context.startActivity(directIntent)
+                    return
+                }
+            }
+        }
+
+        // Fallback to plain ACTION_SEND targeting WhatsApp or system chooser
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+            setPackage("com.whatsapp")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launchedWa = runCatching {
+            context.startActivity(sendIntent)
+            true
+        }.getOrDefault(false)
+        if (!launchedWa) {
+            val fallback = Intent.createChooser(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                },
+                "Send Gate Pass Approval"
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            runCatching { context.startActivity(fallback) }
+        }
+    }
+
+    fun sendEmergencyWhatsApp(context: Context, emergencyPhone: String, msg: String) {
+        val digits = emergencyPhone.filter { it.isDigit() }
+        val phone = if (digits.length == 10) "91$digits" else digits
+        if (phone.isNotEmpty()) {
+            val url = "https://api.whatsapp.com/send?phone=$phone&text=${Uri.encode(msg)}"
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) return
+        }
+        val share = Intent.createChooser(
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, msg)
+            },
+            "Send Emergency SOS Alert"
+        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        runCatching { context.startActivity(share) }
+    }
+
+    fun shareFile(context: Context, uri: Uri, mimeType: String, chooserTitle: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, chooserTitle).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(chooser) }
+    }
+
+    fun shareInstalledApk(context: Context): Result<File> = runCatching {
+        val src = File(context.applicationInfo.sourceDir)
+        val outDir = File(context.cacheDir, "apk").apply { mkdirs() }
+        val dst = File(outDir, "ShiftGuard-ERP.apk")
+        src.inputStream().use { input ->
+            FileOutputStream(dst).use { output -> input.copyTo(output) }
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", dst)
+        shareFile(context, uri, "application/vnd.android.package-archive", "Share ShiftGuard ERP APK")
+        dst
+    }
+
+    fun createCameraOutputUri(context: Context, prefix: String): Pair<File, Uri> {
+        val dir = File(context.cacheDir, "captures").apply { mkdirs() }
+        val file = File(dir, "${prefix}_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        return file to uri
+    }
+
+    fun copyUriToInternalFile(context: Context, uri: Uri, folder: String, prefix: String): String? = runCatching {
+        val dir = File(context.filesDir, folder).apply { mkdirs() }
+        val outFile = File(dir, "${prefix}_${System.currentTimeMillis()}.jpg")
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(outFile).use { output -> input.copyTo(output) }
+        } ?: return null
+        outFile.absolutePath
+    }.getOrNull()
+
+    fun saveSignatureBitmap(context: Context, bitmap: Bitmap, prefix: String): String? = runCatching {
+        val dir = File(context.filesDir, "signatures").apply { mkdirs() }
+        val outFile = File(dir, "${prefix}_${System.currentTimeMillis()}.png")
+        FileOutputStream(outFile).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+        }
+        outFile.absolutePath
+    }.getOrNull()
+}

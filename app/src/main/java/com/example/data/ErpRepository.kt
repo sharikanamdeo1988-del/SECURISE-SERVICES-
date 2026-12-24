@@ -1,0 +1,732 @@
+package com.example.data
+
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class ErpRepository(private val db: FirebaseFirestore) {
+
+    private val auth = Firebase.auth
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("Please sign in with Google to sync ERP records.")
+    }
+
+    private fun userCol(uid: String, sub: String) =
+        db.collection("users").document(uid).collection(sub)
+
+    private inline fun <reified T : Any> observeSubcollection(
+        sub: String,
+        orderByField: String? = null,
+        descending: Boolean = true
+    ): Flow<List<T>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/$sub"
+        val baseQuery: Query = if (orderByField != null) {
+            userCol(uid, sub).orderBy(
+                orderByField,
+                if (descending) Query.Direction.DESCENDING else Query.Direction.ASCENDING
+            )
+        } else {
+            userCol(uid, sub)
+        }
+        emitAll(
+            baseQuery.snapshots()
+                .map { snap ->
+                    snap.toObjects(T::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    val toLog = fsError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeOrgSettings(): Flow<OrgSettings?> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/settings/org"
+        emitAll(
+            userCol(uid, "settings").document("org")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(OrgSettings::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    val toLog = fsError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeBranches(): Flow<List<Branch>> = observeSubcollection("branches", "createdAt", false)
+    fun observeAccessRoles(): Flow<List<AccessRole>> = observeSubcollection("accessRoles", "createdAt", false)
+    fun observeEmployees(): Flow<List<Employee>> = observeSubcollection("employees", "createdAt", false)
+    fun observeShifts(): Flow<List<WorkShift>> = observeSubcollection("shifts", "createdAt", false)
+    fun observeAttendance(): Flow<List<AttendanceLog>> = observeSubcollection("attendance", "punchInMs", true)
+    fun observePatrolAreas(): Flow<List<PatrolArea>> = observeSubcollection("patrolAreas", "createdAt", false)
+    fun observePatrolLogs(): Flow<List<PatrolLog>> = observeSubcollection("patrolLogs", "checkInMs", true)
+    fun observeTankers(): Flow<List<TankerLog>> = observeSubcollection("tankers", "timeInMs", true)
+    fun observeWaterLogs(): Flow<List<WaterMotorLog>> = observeSubcollection("waterLogs", "createdAt", true)
+    fun observeWaterSchedules(): Flow<List<WaterSchedule>> = observeSubcollection("waterSchedules", "createdAt", false)
+    fun observeGatePasses(): Flow<List<GatePass>> = observeSubcollection("gatePasses", "timeInMs", true)
+    fun observeVehicles(): Flow<List<RegisteredVehicle>> = observeSubcollection("vehicles", "createdAt", true)
+    fun observeOnboarding(): Flow<List<OnboardingRecord>> = observeSubcollection("onboarding", "createdAt", true)
+    fun observePanicAlerts(): Flow<List<PanicAlert>> = observeSubcollection("panicAlerts", "triggeredAtMs", true)
+
+    private suspend fun safeWrite(
+        op: OperationType,
+        pathHint: String,
+        block: suspend (uid: String) -> Unit
+    ): Result<Unit> {
+        return try {
+            val uid = requireUserId()
+            block(uid)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, op, pathHint)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun deleteDoc(sub: String, docId: String): Result<Unit> =
+        safeWrite(OperationType.DELETE, "users/${auth.currentUser?.uid ?: "anon"}/$sub/$docId") { uid ->
+            require(docId.isNotBlank()) { "Document ID cannot be blank" }
+            userCol(uid, sub).document(docId).delete().await()
+        }
+
+    // --- Org Settings ---
+    suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit> =
+        safeWrite(OperationType.WRITE, "settings/org") { uid ->
+            val ref = userCol(uid, "settings").document("org")
+            val existing = ref.get().await()
+            val cleanOrg = orgName.trim().take(120).ifBlank { "ShiftGuard ERP" }
+            val cleanPhone = emergencyPhone.trim().take(30)
+            val cleanLabel = emergencyLabel.trim().take(80).ifBlank { "Control Room Helpline" }
+            require(cleanPhone.length >= 3) { "Enter a valid emergency contact number." }
+            if (existing.exists()) {
+                ref.update(
+                    mapOf(
+                        "orgName" to cleanOrg,
+                        "emergencyPhone" to cleanPhone,
+                        "emergencyLabel" to cleanLabel,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "orgName" to cleanOrg,
+                        "emergencyPhone" to cleanPhone,
+                        "emergencyLabel" to cleanLabel,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
+
+    // --- Branches ---
+    suspend fun addBranch(b: Branch): Result<Unit> = safeWrite(OperationType.CREATE, "branches") { uid ->
+        require(b.name.isNotBlank()) { "Branch name is required." }
+        userCol(uid, "branches").document().set(
+            mapOf(
+                "name" to b.name.trim().take(120),
+                "code" to b.code.trim().take(30).ifBlank { "BR" },
+                "address" to b.address.trim().take(250),
+                "city" to b.city.trim().take(80),
+                "supervisorName" to b.supervisorName.trim().take(100),
+                "supervisorPhone" to b.supervisorPhone.trim().take(30),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun deleteBranch(id: String) = deleteDoc("branches", id)
+
+    // --- Access Roles ---
+    suspend fun addAccessRole(r: AccessRole): Result<Unit> = safeWrite(OperationType.CREATE, "accessRoles") { uid ->
+        require(r.name.isNotBlank()) { "Name is required." }
+        userCol(uid, "accessRoles").document().set(
+            mapOf(
+                "name" to r.name.trim().take(120),
+                "email" to r.email.trim().take(160),
+                "phone" to r.phone.trim().take(30),
+                "role" to UserRole.fromRaw(r.role).name,
+                "permission" to AccessPermission.fromRaw(r.permission).name,
+                "assignedBranchId" to r.assignedBranchId.take(128),
+                "assignedBranchName" to r.assignedBranchName.take(120),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun updateAccessRolePermission(id: String, permission: AccessPermission): Result<Unit> =
+        safeWrite(OperationType.UPDATE, "accessRoles/$id") { uid ->
+            userCol(uid, "accessRoles").document(id).update(
+                mapOf(
+                    "permission" to permission.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    suspend fun deleteAccessRole(id: String) = deleteDoc("accessRoles", id)
+
+    // --- Employees ---
+    suspend fun addEmployee(e: Employee): Result<Unit> = safeWrite(OperationType.CREATE, "employees") { uid ->
+        require(e.fullName.isNotBlank()) { "Employee name is required." }
+        userCol(uid, "employees").document().set(
+            mapOf(
+                "employeeCode" to e.employeeCode.trim().take(40).ifBlank { "EMP-${System.currentTimeMillis() % 10000}" },
+                "fullName" to e.fullName.trim().take(120),
+                "designation" to e.designation.trim().take(100).ifBlank { "Staff" },
+                "phone" to e.phone.trim().take(30),
+                "email" to e.email.trim().take(160),
+                "branchId" to e.branchId.take(128),
+                "branchName" to e.branchName.take(120),
+                "shiftId" to e.shiftId.take(128),
+                "shiftName" to e.shiftName.take(100),
+                "active" to e.active,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun deleteEmployee(id: String) = deleteDoc("employees", id)
+
+    // --- Shifts ---
+    suspend fun addShift(s: WorkShift): Result<Unit> = safeWrite(OperationType.CREATE, "shifts") { uid ->
+        require(s.name.isNotBlank()) { "Shift name is required." }
+        userCol(uid, "shifts").document().set(
+            mapOf(
+                "name" to s.name.trim().take(80),
+                "startTime" to s.startTime.trim().take(20),
+                "endTime" to s.endTime.trim().take(20),
+                "graceMinutes" to s.graceMinutes.coerceIn(0L, 240L),
+                "nightShift" to s.nightShift,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun deleteShift(id: String) = deleteDoc("shifts", id)
+
+    // --- Attendance ---
+    suspend fun punchIn(
+        employeeId: String,
+        employeeName: String,
+        branchId: String,
+        branchName: String,
+        shiftId: String,
+        shiftName: String,
+        notes: String = "",
+        status: AttendanceStatus = AttendanceStatus.ON_DUTY
+    ): Result<Unit> = safeWrite(OperationType.CREATE, "attendance") { uid ->
+        require(employeeName.isNotBlank()) { "Employee name required." }
+        val now = System.currentTimeMillis()
+        userCol(uid, "attendance").document().set(
+            mapOf(
+                "employeeId" to employeeId.take(128),
+                "employeeName" to employeeName.trim().take(120),
+                "branchId" to branchId.take(128),
+                "branchName" to branchName.take(120),
+                "shiftId" to shiftId.take(128),
+                "shiftName" to shiftName.take(100),
+                "dateKey" to todayDateKey(now),
+                "punchInMs" to now,
+                "punchOutMs" to 0L,
+                "durationMinutes" to 0L,
+                "status" to status.name,
+                "notes" to notes.trim().take(300),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun punchOut(log: AttendanceLog, notes: String = log.notes): Result<Unit> =
+        safeWrite(OperationType.UPDATE, "attendance/${log.id}") { uid ->
+            val now = System.currentTimeMillis()
+            val mins = ((now - log.punchInMs).coerceAtLeast(0L) / 60_000L)
+            userCol(uid, "attendance").document(log.id).update(
+                mapOf(
+                    "punchOutMs" to now,
+                    "durationMinutes" to mins,
+                    "status" to AttendanceStatus.COMPLETED.name,
+                    "notes" to notes.trim().take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    suspend fun deleteAttendance(id: String) = deleteDoc("attendance", id)
+
+    // --- Night Patrolling ---
+    suspend fun addPatrolArea(a: PatrolArea): Result<Unit> = safeWrite(OperationType.CREATE, "patrolAreas") { uid ->
+        require(a.name.isNotBlank()) { "Patrol area name is required." }
+        userCol(uid, "patrolAreas").document().set(
+            mapOf(
+                "name" to a.name.trim().take(120),
+                "code" to a.code.trim().take(40).ifBlank { "CP" },
+                "branchId" to a.branchId.take(128),
+                "branchName" to a.branchName.take(120),
+                "description" to a.description.trim().take(300),
+                "expectedRounds" to a.expectedRounds.coerceIn(1L, 100L),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun deletePatrolArea(id: String) = deleteDoc("patrolAreas", id)
+
+    suspend fun logPatrolCheckIn(p: PatrolLog): Result<Unit> = safeWrite(OperationType.CREATE, "patrolLogs") { uid ->
+        require(p.areaName.isNotBlank()) { "Checkpoint area is required." }
+        val now = if (p.checkInMs > 0L) p.checkInMs else System.currentTimeMillis()
+        userCol(uid, "patrolLogs").document().set(
+            mapOf(
+                "areaId" to p.areaId.take(128),
+                "areaName" to p.areaName.trim().take(120),
+                "branchId" to p.branchId.take(128),
+                "branchName" to p.branchName.take(120),
+                "guardName" to p.guardName.trim().take(120).ifBlank { "Guard" },
+                "shiftName" to p.shiftName.trim().take(100),
+                "dateKey" to todayDateKey(now),
+                "checkInMs" to now,
+                "status" to PatrolStatus.fromRaw(p.status).name,
+                "remarks" to p.remarks.trim().take(400),
+                "photoPath" to p.photoPath.take(500),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun deletePatrolLog(id: String) = deleteDoc("patrolLogs", id)
+
+    // --- Water Tankers ---
+    suspend fun addTankerLog(t: TankerLog): Result<Unit> = safeWrite(OperationType.CREATE, "tankers") { uid ->
+        require(t.vehicleNo.trim().length >= 2) { "Enter a valid tanker vehicle number." }
+        require(t.vendorName.isNotBlank()) { "Vendor name is required." }
+        val timeIn = if (t.timeInMs > 0L) t.timeInMs else System.currentTimeMillis()
+        userCol(uid, "tankers").document().set(
+            mapOf(
+                "vehicleNo" to t.vehicleNo.trim().uppercase(Locale.US).take(40),
+                "vendorName" to t.vendorName.trim().take(120),
+                "capacityLiters" to t.capacityLiters.coerceIn(0L, 200000L),
+                "branchId" to t.branchId.take(128),
+                "branchName" to t.branchName.take(120),
+                "dateKey" to (t.dateKey.ifBlank { todayDateKey(timeIn) }),
+                "timeInMs" to timeIn,
+                "timeOutMs" to t.timeOutMs.coerceAtLeast(0L),
+                "driverName" to t.driverName.trim().take(120),
+                "tripNumber" to t.tripNumber.coerceIn(1L, 500L),
+                "remarks" to t.remarks.trim().take(400),
+                "photoPath" to t.photoPath.take(500),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun markTankerTimeOut(id: String): Result<Unit> =
+        safeWrite(OperationType.UPDATE, "tankers/$id") { uid ->
+            userCol(uid, "tankers").document(id).update(
+                mapOf(
+                    "timeOutMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    suspend fun deleteTanker(id: String) = deleteDoc("tankers", id)
+
+    // --- Water Level & Motor ---
+    suspend fun addWaterMotorLog(w: WaterMotorLog): Result<Unit> = safeWrite(OperationType.CREATE, "waterLogs") { uid ->
+        val now = System.currentTimeMillis()
+        val runtime = if (w.motorStartMs > 0L && w.motorEndMs >= w.motorStartMs) {
+            ((w.motorEndMs - w.motorStartMs) / 60_000L)
+        } else w.motorRuntimeMinutes.coerceAtLeast(0L)
+        userCol(uid, "waterLogs").document().set(
+            mapOf(
+                "branchId" to w.branchId.take(128),
+                "branchName" to w.branchName.take(120),
+                "dateKey" to todayDateKey(now),
+                "checkTimeLabel" to w.checkTimeLabel.trim().take(40).ifBlank { currentTimeLabel(now) },
+                "levelPercent" to w.levelPercent.coerceIn(0L, 100L),
+                "levelStatus" to WaterLevelStatus.fromRaw(w.levelStatus).name,
+                "motorStartMs" to w.motorStartMs.coerceAtLeast(0L),
+                "motorEndMs" to w.motorEndMs.coerceAtLeast(0L),
+                "motorRuntimeMinutes" to runtime,
+                "assistantName" to w.assistantName.trim().take(120).ifBlank { "Assistant" },
+                "remarks" to w.remarks.trim().take(400),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun stopMotor(log: WaterMotorLog): Result<Unit> =
+        safeWrite(OperationType.UPDATE, "waterLogs/${log.id}") { uid ->
+            val end = System.currentTimeMillis()
+            val runtime = if (log.motorStartMs > 0L) ((end - log.motorStartMs).coerceAtLeast(0L) / 60_000L) else 0L
+            userCol(uid, "waterLogs").document(log.id).update(
+                mapOf(
+                    "motorEndMs" to end,
+                    "motorRuntimeMinutes" to runtime,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    suspend fun deleteWaterLog(id: String) = deleteDoc("waterLogs", id)
+
+    suspend fun addWaterSchedule(s: WaterSchedule): Result<Unit> = safeWrite(OperationType.CREATE, "waterSchedules") { uid ->
+        require(s.label.isNotBlank()) { "Schedule label is required." }
+        userCol(uid, "waterSchedules").document().set(
+            mapOf(
+                "branchId" to s.branchId.take(128),
+                "branchName" to s.branchName.take(120),
+                "label" to s.label.trim().take(120),
+                "startTime" to s.startTime.trim().take(20),
+                "endTime" to s.endTime.trim().take(20),
+                "enabled" to s.enabled,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun toggleWaterSchedule(id: String, enabled: Boolean): Result<Unit> =
+        safeWrite(OperationType.UPDATE, "waterSchedules/$id") { uid ->
+            userCol(uid, "waterSchedules").document(id).update(
+                mapOf(
+                    "enabled" to enabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    suspend fun deleteWaterSchedule(id: String) = deleteDoc("waterSchedules", id)
+
+    // --- Gate Passes & Visitors ---
+    suspend fun createGatePass(g: GatePass): Result<Unit> = safeWrite(OperationType.CREATE, "gatePasses") { uid ->
+        require(g.visitorName.isNotBlank()) { "Visitor name is required." }
+        val now = if (g.timeInMs > 0L) g.timeInMs else System.currentTimeMillis()
+        val code = g.passCode.ifBlank { "GP-${(1000..9999).random()}" }
+        userCol(uid, "gatePasses").document().set(
+            mapOf(
+                "passCode" to code.take(40),
+                "passType" to GatePassType.fromRaw(g.passType).name,
+                "visitorName" to g.visitorName.trim().take(120),
+                "visitorPhone" to g.visitorPhone.trim().take(30),
+                "company" to g.company.trim().take(120),
+                "purpose" to g.purpose.trim().take(300),
+                "vehicleNo" to g.vehicleNo.trim().uppercase(Locale.US).take(40),
+                "hostName" to g.hostName.trim().take(120),
+                "hostPhone" to g.hostPhone.trim().take(30),
+                "branchId" to g.branchId.take(128),
+                "branchName" to g.branchName.take(120),
+                "dateKey" to todayDateKey(now),
+                "timeInMs" to now,
+                "timeOutMs" to 0L,
+                "approvalStatus" to ApprovalStatus.fromRaw(g.approvalStatus).name,
+                "approvalNote" to g.approvalNote.trim().take(300),
+                "photoPath" to g.photoPath.take(500),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun updateGatePassStatus(id: String, status: ApprovalStatus, note: String = ""): Result<Unit> =
+        safeWrite(OperationType.UPDATE, "gatePasses/$id") { uid ->
+            userCol(uid, "gatePasses").document(id).update(
+                mapOf(
+                    "approvalStatus" to status.name,
+                    "approvalNote" to note.trim().take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    suspend fun checkOutGatePass(id: String): Result<Unit> =
+        safeWrite(OperationType.UPDATE, "gatePasses/$id") { uid ->
+            userCol(uid, "gatePasses").document(id).update(
+                mapOf(
+                    "timeOutMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    suspend fun deleteGatePass(id: String) = deleteDoc("gatePasses", id)
+
+    // --- Registered Vehicles ---
+    suspend fun addVehicle(v: RegisteredVehicle): Result<Unit> = safeWrite(OperationType.CREATE, "vehicles") { uid ->
+        val raw = v.plateNumber.trim().uppercase(Locale.US)
+        val norm = normalizePlate(raw)
+        require(norm.length >= 2) { "Enter a valid vehicle number." }
+        userCol(uid, "vehicles").document().set(
+            mapOf(
+                "plateNumber" to raw.take(40),
+                "normalizedPlate" to norm.take(40),
+                "ownerName" to v.ownerName.trim().take(120),
+                "vehicleType" to v.vehicleType.trim().take(60),
+                "branchId" to v.branchId.take(128),
+                "branchName" to v.branchName.take(120),
+                "authorized" to v.authorized,
+                "remarks" to v.remarks.trim().take(300),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    suspend fun deleteVehicle(id: String) = deleteDoc("vehicles", id)
+
+    // --- Onboarding ---
+    suspend fun saveOnboarding(r: OnboardingRecord): Result<Unit> =
+        safeWrite(OperationType.CREATE, "onboarding") { uid ->
+            require(r.fullName.isNotBlank()) { "Full name is required." }
+            val code = r.employeeCode.ifBlank { "SG-${SimpleDateFormat("yyMM", Locale.US).format(Date())}-${(100..999).random()}" }
+            userCol(uid, "onboarding").document().set(
+                mapOf(
+                    "employeeCode" to code.take(40),
+                    "fullName" to r.fullName.trim().take(120),
+                    "phone" to r.phone.trim().take(30),
+                    "email" to r.email.trim().take(160),
+                    "designation" to r.designation.trim().take(100),
+                    "branchId" to r.branchId.take(128),
+                    "branchName" to r.branchName.take(120),
+                    "bloodGroup" to r.bloodGroup.trim().take(20),
+                    "dob" to r.dob.trim().take(30),
+                    "prevCompany" to r.prevCompany.trim().take(140),
+                    "prevRole" to r.prevRole.trim().take(100),
+                    "prevExperience" to r.prevExperience.trim().take(60),
+                    "leavingReason" to r.leavingReason.trim().take(250),
+                    "aadhaarNo" to r.aadhaarNo.trim().take(30),
+                    "panNo" to r.panNo.trim().uppercase(Locale.US).take(30),
+                    "uanNo" to r.uanNo.trim().take(40),
+                    "esicNo" to r.esicNo.trim().take(40),
+                    "familyMembers" to r.familyMembers.take(15).map { it.take(160) },
+                    "rel1Name" to r.rel1Name.trim().take(120),
+                    "rel1Phone" to r.rel1Phone.trim().take(30),
+                    "rel1Address" to r.rel1Address.trim().take(250),
+                    "rel2Name" to r.rel2Name.trim().take(120),
+                    "rel2Phone" to r.rel2Phone.trim().take(30),
+                    "rel2Address" to r.rel2Address.trim().take(250),
+                    "bankHolder" to r.bankHolder.trim().take(120),
+                    "bankAccount" to r.bankAccount.trim().take(50),
+                    "bankIfsc" to r.bankIfsc.trim().uppercase(Locale.US).take(30),
+                    "bankName" to r.bankName.trim().take(120),
+                    "aadhaarPhotoPath" to r.aadhaarPhotoPath.take(500),
+                    "panPhotoPath" to r.panPhotoPath.take(500),
+                    "educationPhotoPath" to r.educationPhotoPath.take(500),
+                    "policePhotoPath" to r.policePhotoPath.take(500),
+                    "bankPhotoPath" to r.bankPhotoPath.take(500),
+                    "profilePhotoPath" to r.profilePhotoPath.take(500),
+                    "empSigPath" to r.empSigPath.take(500),
+                    "officerSigPath" to r.officerSigPath.take(500),
+                    "status" to OnboardingStatus.fromRaw(r.status).name,
+                    "approvedBy" to r.approvedBy.trim().take(120),
+                    "remarks" to r.remarks.trim().take(400),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+
+    suspend fun updateOnboardingStatus(
+        record: OnboardingRecord,
+        newStatus: OnboardingStatus,
+        approvedBy: String,
+        remarks: String
+    ): Result<Unit> = safeWrite(OperationType.UPDATE, "onboarding/${record.id}") { uid ->
+        userCol(uid, "onboarding").document(record.id).update(
+            mapOf(
+                "status" to newStatus.name,
+                "approvedBy" to approvedBy.trim().take(120),
+                "remarks" to remarks.trim().take(400),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        if (newStatus == OnboardingStatus.APPROVED) {
+            userCol(uid, "employees").document().set(
+                mapOf(
+                    "employeeCode" to record.employeeCode.take(40),
+                    "fullName" to record.fullName.take(120),
+                    "designation" to record.designation.take(100),
+                    "phone" to record.phone.take(30),
+                    "email" to record.email.take(160),
+                    "branchId" to record.branchId.take(128),
+                    "branchName" to record.branchName.take(120),
+                    "shiftId" to "",
+                    "shiftName" to "General",
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    suspend fun deleteOnboarding(id: String) = deleteDoc("onboarding", id)
+
+    // --- Panic Alert ---
+    suspend fun logPanicAlert(
+        triggeredBy: String,
+        roleLabel: String,
+        branchName: String,
+        emergencyPhone: String,
+        note: String = ""
+    ): Result<Unit> = safeWrite(OperationType.CREATE, "panicAlerts") { uid ->
+        userCol(uid, "panicAlerts").document().set(
+            mapOf(
+                "triggeredBy" to triggeredBy.trim().take(120),
+                "roleLabel" to roleLabel.trim().take(80),
+                "branchName" to branchName.trim().take(120),
+                "emergencyPhone" to emergencyPhone.trim().take(30),
+                "alertNote" to note.trim().take(300),
+                "triggeredAtMs" to System.currentTimeMillis(),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+
+    // --- Optional Starter Setup (only when user taps "Load Starter Setup") ---
+    suspend fun seedStarterSetup(): Result<Unit> = safeWrite(OperationType.WRITE, "starterSeed") { uid ->
+        val branchA = userCol(uid, "branches").document()
+        val branchB = userCol(uid, "branches").document()
+        branchA.set(
+            mapOf(
+                "name" to "HQ Industrial Campus", "code" to "HQ-01",
+                "address" to "Plot 14, Sector 62", "city" to "Noida",
+                "supervisorName" to "Rajesh Verma", "supervisorPhone" to "+919876543210",
+                "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        branchB.set(
+            mapOf(
+                "name" to "West Logistics Hub", "code" to "WL-02",
+                "address" to "NH-48 Logistics Park", "city" to "Gurugram",
+                "supervisorName" to "Sunil Nair", "supervisorPhone" to "+919811223344",
+                "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        val shiftDefs = listOf(
+            Triple("Morning Shift", "06:00", "14:00") to false,
+            Triple("General Shift", "09:00", "18:00") to false,
+            Triple("Evening Shift", "14:00", "22:00") to false,
+            Triple("Night Shift", "22:00", "06:00") to true
+        )
+        shiftDefs.forEach { (triple, isNight) ->
+            userCol(uid, "shifts").document().set(
+                mapOf(
+                    "name" to triple.first, "startTime" to triple.second, "endTime" to triple.third,
+                    "graceMinutes" to 15L, "nightShift" to isNight,
+                    "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        listOf("Main Gate Checkpoint", "Warehouse Perimeter", "Diesel Generator Yard", "Basement Parking Deck").forEachIndexed { idx, name ->
+            userCol(uid, "patrolAreas").document().set(
+                mapOf(
+                    "name" to name, "code" to "CP-0${idx + 1}",
+                    "branchId" to branchA.id, "branchName" to "HQ Industrial Campus",
+                    "description" to "Scheduled night verification point", "expectedRounds" to 4L,
+                    "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        listOf(
+            Triple("Morning Fill Cycle", "06:00", "07:30"),
+            Triple("Evening Fill Cycle", "18:00", "19:30")
+        ).forEach { (label, st, et) ->
+            userCol(uid, "waterSchedules").document().set(
+                mapOf(
+                    "branchId" to branchA.id, "branchName" to "HQ Industrial Campus",
+                    "label" to label, "startTime" to st, "endTime" to et, "enabled" to true,
+                    "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        userCol(uid, "accessRoles").document().set(
+            mapOf(
+                "name" to "HQ Client Representative", "email" to "client@campus.example", "phone" to "+919820011223",
+                "role" to UserRole.CLIENT.name, "permission" to AccessPermission.VIEW_AND_DOWNLOAD.name,
+                "assignedBranchId" to branchA.id, "assignedBranchName" to "HQ Industrial Campus",
+                "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        userCol(uid, "accessRoles").document().set(
+            mapOf(
+                "name" to "West Hub Manager", "email" to "manager@westhub.example", "phone" to "+919830044556",
+                "role" to UserRole.MANAGER.name, "permission" to AccessPermission.BRANCH_EDITOR.name,
+                "assignedBranchId" to branchB.id, "assignedBranchName" to "West Logistics Hub",
+                "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        userCol(uid, "settings").document("org").set(
+            mapOf(
+                "orgName" to "ShiftGuard ERP",
+                "emergencyPhone" to "112",
+                "emergencyLabel" to "Emergency Control Desk",
+                "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+    }
+}
+
+fun normalizePlate(raw: String): String =
+    raw.uppercase(Locale.US).replace(Regex("[^A-Z0-9]"), "")
+
+fun todayDateKey(timeMs: Long = System.currentTimeMillis()): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(timeMs))
+
+fun currentTimeLabel(timeMs: Long = System.currentTimeMillis()): String =
+    SimpleDateFormat("hh:mm a", Locale.US).format(Date(timeMs))
+
+fun formatDateTime(timeMs: Long): String =
+    if (timeMs <= 0L) "—" else SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(timeMs))
+
+fun formatTimeOnly(timeMs: Long): String =
+    if (timeMs <= 0L) "—" else SimpleDateFormat("hh:mm a", Locale.US).format(Date(timeMs))

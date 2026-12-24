@@ -1,0 +1,6 @@
+{
+  "name": "ShiftGuard ERP",
+  "description": "Workforce and facility ERP for employee attendance, multi-shift night patrolling, water tanker and motor management, WhatsApp gate pass approvals, live vehicle verification, panic alerts, pre-onboarding ID cards, and PDF/Excel reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

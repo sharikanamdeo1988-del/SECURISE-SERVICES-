@@ -1,0 +1,564 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.FactCheck
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.WaterDrop
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.performSignOut
+import com.example.data.AppMode
+import com.example.data.ErpRepository
+import com.example.ui.components.PanicAlarmDialog
+import com.example.ui.components.RoleAndModeSheet
+import com.example.ui.screens.AdminBranchesScreen
+import com.example.ui.screens.AttendanceScreen
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ErpNavTarget
+import com.example.ui.screens.GatePassScreen
+import com.example.ui.screens.HomeDashboardScreen
+import com.example.ui.screens.OnboardingScreen
+import com.example.ui.screens.PatrolScreen
+import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.VehicleVerifyScreen
+import com.example.ui.screens.WaterScreen
+import com.example.ui.theme.CanvasSteel
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.SapphirePrimary
+import com.example.ui.theme.SapphireSoft
+import com.example.ui.theme.ShiftGuardTheme
+import com.example.ui.theme.SlateMuted
+import com.example.ui.theme.SlateNavy900
+import com.example.ui.theme.SurfaceWhite
+import com.example.util.ExternalActions
+import com.example.viewmodel.ErpViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+private enum class ShellScreen(
+    val title: String,
+    val selectedIcon: ImageVector? = null,
+    val unselectedIcon: ImageVector? = null,
+    val testTag: String
+) {
+    HOME("Command", Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_home"),
+    ATTENDANCE("Shifts", Icons.Filled.FactCheck, Icons.Outlined.FactCheck, "nav_attendance"),
+    WATER("Water", Icons.Filled.WaterDrop, Icons.Outlined.WaterDrop, "nav_water"),
+    GATE("Gate Pass", Icons.Filled.Shield, Icons.Outlined.Shield, "nav_gate"),
+    REPORTS("Reports", Icons.Filled.PictureAsPdf, Icons.Outlined.PictureAsPdf, "nav_reports"),
+    PATROL("Night Patrolling", null, null, "screen_patrol"),
+    VEHICLES("Vehicle Verify", null, null, "screen_vehicles"),
+    ONBOARDING("Onboarding & ID", Icons.Outlined.Badge, Icons.Outlined.Badge, "screen_onboarding"),
+    ADMIN_BRANCHES("Admin & Access", Icons.Outlined.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "screen_admin")
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            ShiftGuardTheme {
+                ShiftGuardRoot()
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShiftGuardRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    } else {
+        key(user.uid) {
+            ErpAppShell(
+                uid = user.uid,
+                userDisplayName = user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Admin"
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ErpAppShell(uid: String, userDisplayName: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val vm: ErpViewModel = viewModel(
+        key = uid,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val dbId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(dbId)
+                ErpViewModel(ErpRepository(db))
+            }
+        }
+    )
+
+    val appMode by vm.appMode.collectAsStateWithLifecycle()
+    val activeRole by vm.activeRole.collectAsStateWithLifecycle()
+    val selectedBranchId by vm.selectedBranchId.collectAsStateWithLifecycle()
+    val isSeeding by vm.isSeeding.collectAsStateWithLifecycle()
+    val snackMsg by vm.message.collectAsStateWithLifecycle()
+
+    val settings by vm.orgSettings.collectAsStateWithLifecycle()
+    val branches by vm.branches.collectAsStateWithLifecycle()
+    val accessRoles by vm.accessRoles.collectAsStateWithLifecycle()
+    val employees by vm.employees.collectAsStateWithLifecycle()
+    val shifts by vm.shifts.collectAsStateWithLifecycle()
+    val attendance by vm.attendance.collectAsStateWithLifecycle()
+    val patrolAreas by vm.patrolAreas.collectAsStateWithLifecycle()
+    val patrolLogs by vm.patrolLogs.collectAsStateWithLifecycle()
+    val tankers by vm.tankers.collectAsStateWithLifecycle()
+    val waterLogs by vm.waterLogs.collectAsStateWithLifecycle()
+    val waterSchedules by vm.waterSchedules.collectAsStateWithLifecycle()
+    val gatePasses by vm.gatePasses.collectAsStateWithLifecycle()
+    val vehicles by vm.vehicles.collectAsStateWithLifecycle()
+    val onboarding by vm.onboardingRecords.collectAsStateWithLifecycle()
+    val panicAlerts by vm.panicAlerts.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(snackMsg) {
+        val m = snackMsg
+        if (m != null) {
+            snackbarHostState.showSnackbar(m)
+            vm.clearMessage()
+        }
+    }
+
+    var currentScreen by rememberSaveable { mutableStateOf(ShellScreen.HOME) }
+    var adminInitialTab by remember { mutableIntStateOf(0) }
+    var showPanicDialog by remember { mutableStateOf(false) }
+    var showRoleSheet by remember { mutableStateOf(false) }
+    var showBranchMenu by remember { mutableStateOf(false) }
+
+    if (currentScreen != ShellScreen.HOME) {
+        BackHandler { currentScreen = ShellScreen.HOME }
+    }
+
+    val effectiveBranchId = if (activeRole.isBranchRestricted) activeRole.assignedBranchId else selectedBranchId
+    val effectiveBranchLabel = if (effectiveBranchId.isBlank()) "All Branches"
+        else branches.firstOrNull { it.id == effectiveBranchId }?.name ?: activeRole.assignedBranchName.ifBlank { "Branch" }
+    val orgName = settings?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
+    val emergencyPhone = settings?.emergencyPhone?.ifBlank { "112" } ?: "112"
+    val emergencyLabel = settings?.emergencyLabel?.ifBlank { "Emergency Helpline" } ?: "Emergency Helpline"
+
+    // Apply branch scoping automatically for Client/Manager or selected branch filter
+    val fEmployees = remember(employees, effectiveBranchId) { if (effectiveBranchId.isBlank()) employees else employees.filter { it.branchId == effectiveBranchId } }
+    val fAttendance = remember(attendance, effectiveBranchId) { if (effectiveBranchId.isBlank()) attendance else attendance.filter { it.branchId == effectiveBranchId } }
+    val fPatrolAreas = remember(patrolAreas, effectiveBranchId) { if (effectiveBranchId.isBlank()) patrolAreas else patrolAreas.filter { it.branchId == effectiveBranchId } }
+    val fPatrolLogs = remember(patrolLogs, effectiveBranchId) { if (effectiveBranchId.isBlank()) patrolLogs else patrolLogs.filter { it.branchId == effectiveBranchId } }
+    val fTankers = remember(tankers, effectiveBranchId) { if (effectiveBranchId.isBlank()) tankers else tankers.filter { it.branchId == effectiveBranchId } }
+    val fWaterLogs = remember(waterLogs, effectiveBranchId) { if (effectiveBranchId.isBlank()) waterLogs else waterLogs.filter { it.branchId == effectiveBranchId } }
+    val fSchedules = remember(waterSchedules, effectiveBranchId) { if (effectiveBranchId.isBlank()) waterSchedules else waterSchedules.filter { it.branchId == effectiveBranchId } }
+    val fPasses = remember(gatePasses, effectiveBranchId) { if (effectiveBranchId.isBlank()) gatePasses else gatePasses.filter { it.branchId == effectiveBranchId } }
+    val fVehicles = remember(vehicles, effectiveBranchId) { if (effectiveBranchId.isBlank()) vehicles else vehicles.filter { it.branchId == effectiveBranchId } }
+    val fOnboarding = remember(onboarding, effectiveBranchId) { if (effectiveBranchId.isBlank()) onboarding else onboarding.filter { it.branchId == effectiveBranchId } }
+
+    val primaryNav = remember(appMode) {
+        if (appMode == AppMode.ADMIN) {
+            listOf(ShellScreen.HOME, ShellScreen.ATTENDANCE, ShellScreen.WATER, ShellScreen.GATE, ShellScreen.REPORTS)
+        } else {
+            listOf(ShellScreen.HOME, ShellScreen.ATTENDANCE, ShellScreen.WATER, ShellScreen.GATE)
+        }
+    }
+
+    val navigateTarget: (ErpNavTarget) -> Unit = { target ->
+        when (target) {
+            ErpNavTarget.ATTENDANCE -> currentScreen = ShellScreen.ATTENDANCE
+            ErpNavTarget.PATROL -> currentScreen = ShellScreen.PATROL
+            ErpNavTarget.WATER -> currentScreen = ShellScreen.WATER
+            ErpNavTarget.GATE_PASS -> currentScreen = ShellScreen.GATE
+            ErpNavTarget.VEHICLES -> currentScreen = ShellScreen.VEHICLES
+            ErpNavTarget.ONBOARDING -> currentScreen = ShellScreen.ONBOARDING
+            ErpNavTarget.REPORTS -> currentScreen = ShellScreen.REPORTS
+            ErpNavTarget.ADMIN_BRANCHES -> {
+                adminInitialTab = 0
+                currentScreen = ShellScreen.ADMIN_BRANCHES
+            }
+            ErpNavTarget.DIRECTORY -> {
+                adminInitialTab = 1
+                currentScreen = ShellScreen.ADMIN_BRANCHES
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        val screenBody: @Composable (Modifier) -> Unit = { mod ->
+            Box(modifier = mod.fillMaxSize().background(CanvasSteel)) {
+                when (currentScreen) {
+                    ShellScreen.HOME -> HomeDashboardScreen(
+                        orgName = orgName,
+                        appMode = appMode,
+                        activeRole = activeRole,
+                        branches = branches,
+                        attendance = fAttendance,
+                        patrolLogs = fPatrolLogs,
+                        tankers = fTankers,
+                        gatePasses = fPasses,
+                        onboardingRecords = fOnboarding,
+                        panicAlerts = panicAlerts,
+                        isSeeding = isSeeding,
+                        onSeedStarter = vm::seedStarterSetup,
+                        onNavigate = navigateTarget,
+                        onTriggerPanic = { showPanicDialog = true },
+                        onOpenRoleSwitcher = { showRoleSheet = true }
+                    )
+                    ShellScreen.ATTENDANCE -> AttendanceScreen(
+                        activeRole = activeRole,
+                        branches = branches,
+                        employees = fEmployees,
+                        shifts = shifts,
+                        logs = fAttendance,
+                        onPunchIn = vm::punchIn,
+                        onPunchOut = vm::punchOut,
+                        onDeleteAttendance = vm::deleteAttendance,
+                        onAddShift = vm::addShift,
+                        onDeleteShift = vm::deleteShift
+                    )
+                    ShellScreen.PATROL -> PatrolScreen(
+                        activeRole = activeRole,
+                        branches = branches,
+                        areas = fPatrolAreas,
+                        logs = fPatrolLogs,
+                        onAddArea = vm::addPatrolArea,
+                        onDeleteArea = vm::deletePatrolArea,
+                        onLogCheckIn = vm::logPatrolCheckIn,
+                        onDeleteLog = vm::deletePatrolLog,
+                        onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.WATER -> WaterScreen(
+                        activeRole = activeRole,
+                        branches = branches,
+                        tankers = fTankers,
+                        waterLogs = fWaterLogs,
+                        schedules = fSchedules,
+                        onAddTanker = vm::addTankerLog,
+                        onTankerTimeOut = vm::markTankerTimeOut,
+                        onDeleteTanker = vm::deleteTanker,
+                        onAddWaterLog = vm::addWaterMotorLog,
+                        onStopMotor = vm::stopMotor,
+                        onDeleteWaterLog = vm::deleteWaterLog,
+                        onAddSchedule = vm::addWaterSchedule,
+                        onToggleSchedule = vm::toggleWaterSchedule,
+                        onDeleteSchedule = vm::deleteWaterSchedule,
+                        onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.GATE -> GatePassScreen(
+                        orgName = orgName,
+                        activeRole = activeRole,
+                        branches = branches,
+                        passes = fPasses,
+                        onCreatePass = { gp, sendWa ->
+                            vm.createGatePass(gp) { created ->
+                                if (sendWa) ExternalActions.sendGatePassViaWhatsApp(context, created, orgName)
+                            }
+                        },
+                        onUpdateStatus = { id, status -> vm.updateGatePassStatus(id, status) },
+                        onCheckOut = vm::checkOutGatePass,
+                        onDelete = vm::deleteGatePass,
+                        onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.VEHICLES -> VehicleVerifyScreen(
+                        activeRole = activeRole,
+                        branches = branches,
+                        vehicles = fVehicles,
+                        onAddVehicle = vm::addVehicle,
+                        onDeleteVehicle = vm::deleteVehicle,
+                        onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.ONBOARDING -> OnboardingScreen(
+                        orgName = orgName,
+                        emergencyPhone = emergencyPhone,
+                        activeRole = activeRole,
+                        branches = branches,
+                        records = fOnboarding,
+                        onSubmit = vm::saveOnboarding,
+                        onUpdateStatus = vm::updateOnboardingStatus,
+                        onDelete = vm::deleteOnboarding,
+                        onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.REPORTS -> ReportsScreen(
+                        orgName = orgName,
+                        branchLabel = effectiveBranchLabel,
+                        activeRole = activeRole,
+                        attendance = fAttendance,
+                        patrolLogs = fPatrolLogs,
+                        tankers = fTankers,
+                        waterLogs = fWaterLogs,
+                        gatePasses = fPasses,
+                        onboarding = fOnboarding,
+                        onShowMessage = vm::showMessage
+                    )
+                    ShellScreen.ADMIN_BRANCHES -> AdminBranchesScreen(
+                        initialTab = adminInitialTab,
+                        activeRole = activeRole,
+                        settings = settings,
+                        branches = branches,
+                        roles = accessRoles,
+                        employees = fEmployees,
+                        panicAlerts = panicAlerts,
+                        onSaveSettings = vm::saveOrgSettings,
+                        onAddBranch = vm::addBranch,
+                        onDeleteBranch = vm::deleteBranch,
+                        onAddRole = vm::addAccessRole,
+                        onUpdateRolePerm = vm::updateAccessRolePermission,
+                        onDeleteRole = vm::deleteAccessRole,
+                        onAddEmployee = vm::addEmployee,
+                        onDeleteEmployee = vm::deleteEmployee,
+                        onShowMessage = vm::showMessage
+                    )
+                }
+            }
+        }
+
+        Scaffold(
+            containerColor = CanvasSteel,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets.safeDrawing,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = SurfaceWhite),
+                    navigationIcon = {
+                        if (currentScreen != ShellScreen.HOME) {
+                            IconButton(onClick = { currentScreen = ShellScreen.HOME }) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = SlateNavy900)
+                            }
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                if (currentScreen == ShellScreen.HOME) orgName else currentScreen.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = SlateNavy900,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Box {
+                                Text(
+                                    effectiveBranchLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SapphirePrimary,
+                                    modifier = Modifier.clickable(enabled = !activeRole.isBranchRestricted && branches.isNotEmpty()) {
+                                        showBranchMenu = true
+                                    }
+                                )
+                                DropdownMenu(expanded = showBranchMenu, onDismissRequest = { showBranchMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("All Branches") },
+                                        onClick = { vm.selectBranchFilter(""); showBranchMenu = false }
+                                    )
+                                    branches.forEach { b ->
+                                        DropdownMenuItem(
+                                            text = { Text(b.name) },
+                                            onClick = { vm.selectBranchFilter(b.id); showBranchMenu = false }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { showRoleSheet = true }) {
+                            Icon(Icons.Outlined.SwapHoriz, contentDescription = stringResource(R.string.cd_switch_role), tint = SapphirePrimary)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CrimsonAlert,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showPanicDialog = true }
+                                .testTag("topbar_panic_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.WarningAmber, contentDescription = stringResource(R.string.cd_panic_button), tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("SOS", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                            }
+                        }
+                        IconButton(onClick = { performSignOut(credentialManager, scope) }) {
+                            Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = stringResource(R.string.cd_sign_out), tint = SlateMuted)
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar(containerColor = SurfaceWhite, tonalElevation = 1.dp) {
+                        primaryNav.forEach { dest ->
+                            val selected = currentScreen == dest
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { currentScreen = dest },
+                                icon = {
+                                    Icon(
+                                        (if (selected) dest.selectedIcon else dest.unselectedIcon) ?: Icons.Outlined.Dashboard,
+                                        contentDescription = dest.title
+                                    )
+                                },
+                                label = { Text(dest.title, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = SapphirePrimary,
+                                    selectedTextColor = SapphirePrimary,
+                                    indicatorColor = SapphireSoft,
+                                    unselectedIconColor = SlateMuted,
+                                    unselectedTextColor = SlateMuted
+                                ),
+                                modifier = Modifier.testTag(dest.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            if (useRail) {
+                Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    NavigationRail(
+                        containerColor = SurfaceWhite,
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                    ) {
+                        primaryNav.forEach { dest ->
+                            val selected = currentScreen == dest
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentScreen = dest },
+                                icon = {
+                                    Icon(
+                                        (if (selected) dest.selectedIcon else dest.unselectedIcon) ?: Icons.Outlined.Dashboard,
+                                        contentDescription = dest.title
+                                    )
+                                },
+                                label = { Text(dest.title) },
+                                modifier = Modifier.testTag(dest.testTag)
+                            )
+                        }
+                    }
+                    screenBody(Modifier.weight(1f))
+                }
+            } else {
+                screenBody(Modifier.padding(innerPadding))
+            }
+        }
+    }
+
+    if (showPanicDialog) {
+        PanicAlarmDialog(
+            emergencyPhone = emergencyPhone,
+            emergencyLabel = emergencyLabel,
+            branchName = effectiveBranchLabel,
+            onConfirmAlert = { note -> vm.triggerPanicAlert(userDisplayName, note) },
+            onDismiss = { showPanicDialog = false }
+        )
+    }
+
+    if (showRoleSheet) {
+        RoleAndModeSheet(
+            appMode = appMode,
+            activeRole = activeRole,
+            configuredRoles = accessRoles,
+            onSelectMode = vm::setAppMode,
+            onSelectRole = vm::setActiveRole,
+            onDismiss = { showRoleSheet = false }
+        )
+    }
+}

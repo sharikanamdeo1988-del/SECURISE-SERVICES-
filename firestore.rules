@@ -1,0 +1,462 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(userId) { return isSignedIn() && request.auth.uid == userId; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+    function isOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+    function isValidTs(val) {
+      return val is timestamp && val <= request.time;
+    }
+    function isNonNegNum(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isValidOrgSettings(d) {
+      return isStr(d.orgName, 120) && d.orgName.size() >= 1 &&
+             isStr(d.emergencyPhone, 30) && d.emergencyPhone.size() >= 3 &&
+             isStr(d.emergencyLabel, 80) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidBranch(d) {
+      return isStr(d.name, 120) && d.name.size() >= 1 &&
+             isStr(d.code, 30) &&
+             isStr(d.address, 250) &&
+             isStr(d.city, 80) &&
+             isStr(d.supervisorName, 100) &&
+             isStr(d.supervisorPhone, 30) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidAccessRole(d) {
+      return isStr(d.name, 120) && d.name.size() >= 1 &&
+             isStr(d.email, 160) &&
+             isStr(d.phone, 30) &&
+             d.role in ['SUPER_ADMIN', 'MANAGER', 'CLIENT', 'EMPLOYEE'] &&
+             d.permission in ['VIEW_ONLY', 'VIEW_AND_DOWNLOAD', 'BRANCH_EDITOR', 'FULL_ACCESS'] &&
+             isStr(d.assignedBranchId, 128) &&
+             isStr(d.assignedBranchName, 120) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidEmployee(d) {
+      return isStr(d.employeeCode, 40) &&
+             isStr(d.fullName, 120) && d.fullName.size() >= 1 &&
+             isStr(d.designation, 100) &&
+             isStr(d.phone, 30) &&
+             isOptStr(d, 'email', 160) &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isOptStr(d, 'shiftId', 128) &&
+             isOptStr(d, 'shiftName', 100) &&
+             d.active is bool &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidWorkShift(d) {
+      return isStr(d.name, 80) && d.name.size() >= 1 &&
+             isStr(d.startTime, 20) &&
+             isStr(d.endTime, 20) &&
+             isNonNegNum(d.graceMinutes) && d.graceMinutes <= 240 &&
+             d.nightShift is bool &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidAttendance(d) {
+      return isStr(d.employeeId, 128) &&
+             isStr(d.employeeName, 120) && d.employeeName.size() >= 1 &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isOptStr(d, 'shiftId', 128) &&
+             isStr(d.shiftName, 100) &&
+             isStr(d.dateKey, 20) &&
+             isNonNegNum(d.punchInMs) &&
+             isNonNegNum(d.punchOutMs) &&
+             isNonNegNum(d.durationMinutes) &&
+             d.status in ['ON_DUTY', 'PRESENT', 'LATE', 'COMPLETED'] &&
+             isOptStr(d, 'notes', 300) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidPatrolArea(d) {
+      return isStr(d.name, 120) && d.name.size() >= 1 &&
+             isStr(d.code, 40) &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isOptStr(d, 'description', 300) &&
+             isNonNegNum(d.expectedRounds) && d.expectedRounds <= 100 &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidPatrolLog(d) {
+      return isStr(d.areaId, 128) &&
+             isStr(d.areaName, 120) && d.areaName.size() >= 1 &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.guardName, 120) &&
+             isOptStr(d, 'shiftName', 100) &&
+             isStr(d.dateKey, 20) &&
+             isNonNegNum(d.checkInMs) &&
+             d.status in ['VERIFIED', 'ISSUE_REPORTED'] &&
+             isOptStr(d, 'remarks', 400) &&
+             isOptStr(d, 'photoPath', 500) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidTankerLog(d) {
+      return isStr(d.vehicleNo, 40) && d.vehicleNo.size() >= 2 &&
+             isStr(d.vendorName, 120) && d.vendorName.size() >= 1 &&
+             isNonNegNum(d.capacityLiters) && d.capacityLiters <= 200000 &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.dateKey, 20) &&
+             isNonNegNum(d.timeInMs) &&
+             isNonNegNum(d.timeOutMs) &&
+             isOptStr(d, 'driverName', 120) &&
+             isNonNegNum(d.tripNumber) && d.tripNumber <= 500 &&
+             isOptStr(d, 'remarks', 400) &&
+             isOptStr(d, 'photoPath', 500) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidWaterMotorLog(d) {
+      return isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.dateKey, 20) &&
+             isStr(d.checkTimeLabel, 40) &&
+             isNonNegNum(d.levelPercent) && d.levelPercent <= 100 &&
+             d.levelStatus in ['LOW', 'NORMAL', 'FULL', 'OVERFLOW'] &&
+             isNonNegNum(d.motorStartMs) &&
+             isNonNegNum(d.motorEndMs) &&
+             isNonNegNum(d.motorRuntimeMinutes) &&
+             isStr(d.assistantName, 120) &&
+             isOptStr(d, 'remarks', 400) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidWaterSchedule(d) {
+      return isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.label, 120) && d.label.size() >= 1 &&
+             isStr(d.startTime, 20) &&
+             isStr(d.endTime, 20) &&
+             d.enabled is bool &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidGatePass(d) {
+      return isStr(d.passCode, 40) && d.passCode.size() >= 3 &&
+             d.passType in ['VISITOR', 'VENDOR', 'WORKS', 'DELIVERY'] &&
+             isStr(d.visitorName, 120) && d.visitorName.size() >= 1 &&
+             isStr(d.visitorPhone, 30) &&
+             isOptStr(d, 'company', 120) &&
+             isStr(d.purpose, 300) &&
+             isOptStr(d, 'vehicleNo', 40) &&
+             isStr(d.hostName, 120) &&
+             isStr(d.hostPhone, 30) &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.dateKey, 20) &&
+             isNonNegNum(d.timeInMs) &&
+             isNonNegNum(d.timeOutMs) &&
+             d.approvalStatus in ['PENDING', 'APPROVED', 'DECLINED'] &&
+             isOptStr(d, 'approvalNote', 300) &&
+             isOptStr(d, 'photoPath', 500) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidVehicle(d) {
+      return isStr(d.plateNumber, 40) && d.plateNumber.size() >= 2 &&
+             isStr(d.normalizedPlate, 40) &&
+             isStr(d.ownerName, 120) &&
+             isStr(d.vehicleType, 60) &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             d.authorized is bool &&
+             isOptStr(d, 'remarks', 300) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidOnboarding(d) {
+      return isStr(d.employeeCode, 40) &&
+             isStr(d.fullName, 120) && d.fullName.size() >= 1 &&
+             isStr(d.phone, 30) &&
+             isOptStr(d, 'email', 160) &&
+             isStr(d.designation, 100) &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isOptStr(d, 'bloodGroup', 20) &&
+             isOptStr(d, 'dob', 30) &&
+             isOptStr(d, 'prevCompany', 140) &&
+             isOptStr(d, 'prevRole', 100) &&
+             isOptStr(d, 'prevExperience', 60) &&
+             isOptStr(d, 'leavingReason', 250) &&
+             isStr(d.aadhaarNo, 30) &&
+             isStr(d.panNo, 30) &&
+             isOptStr(d, 'uanNo', 40) &&
+             isOptStr(d, 'esicNo', 40) &&
+             (!('familyMembers' in d) || (d.familyMembers is list && d.familyMembers.size() <= 15 && (d.familyMembers.size() == 0 || d.familyMembers[0] is string))) &&
+             isOptStr(d, 'rel1Name', 120) &&
+             isOptStr(d, 'rel1Phone', 30) &&
+             isOptStr(d, 'rel1Address', 250) &&
+             isOptStr(d, 'rel2Name', 120) &&
+             isOptStr(d, 'rel2Phone', 30) &&
+             isOptStr(d, 'rel2Address', 250) &&
+             isStr(d.bankHolder, 120) &&
+             isStr(d.bankAccount, 50) &&
+             isStr(d.bankIfsc, 30) &&
+             isStr(d.bankName, 120) &&
+             isOptStr(d, 'aadhaarPhotoPath', 500) &&
+             isOptStr(d, 'panPhotoPath', 500) &&
+             isOptStr(d, 'educationPhotoPath', 500) &&
+             isOptStr(d, 'policePhotoPath', 500) &&
+             isOptStr(d, 'bankPhotoPath', 500) &&
+             isOptStr(d, 'profilePhotoPath', 500) &&
+             isOptStr(d, 'empSigPath', 500) &&
+             isOptStr(d, 'officerSigPath', 500) &&
+             d.status in ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED'] &&
+             isOptStr(d, 'approvedBy', 120) &&
+             isOptStr(d, 'remarks', 400) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidPanicAlert(d) {
+      return isStr(d.triggeredBy, 120) &&
+             isStr(d.roleLabel, 80) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.emergencyPhone, 30) &&
+             isOptStr(d, 'alertNote', 300) &&
+             isNonNegNum(d.triggeredAtMs) &&
+             isValidTs(d.createdAt);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create, update, delete: if false;
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(settingId) &&
+                         incoming().keys().hasAll(['orgName', 'emergencyPhone', 'emergencyLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'createdAt', 'updatedAt']) &&
+                         isValidOrgSettings(incoming());
+        allow update: if isOwner(userId) && isValidId(settingId) &&
+                         isValidOrgSettings(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+
+      match /branches/{branchId} {
+        allow get: if isOwner(userId) && isValidId(branchId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(branchId) &&
+                         incoming().keys().hasAll(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'createdAt', 'updatedAt']) &&
+                         isValidBranch(incoming());
+        allow update: if isOwner(userId) && isValidId(branchId) &&
+                         isValidBranch(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(branchId);
+      }
+
+      match /accessRoles/{roleId} {
+        allow get: if isOwner(userId) && isValidId(roleId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(roleId) &&
+                         incoming().keys().hasAll(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'createdAt', 'updatedAt']) &&
+                         isValidAccessRole(incoming());
+        allow update: if isOwner(userId) && isValidId(roleId) &&
+                         isValidAccessRole(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(roleId);
+      }
+
+      match /employees/{employeeId} {
+        allow get: if isOwner(userId) && isValidId(employeeId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(employeeId) &&
+                         incoming().keys().hasAll(['employeeCode', 'fullName', 'designation', 'phone', 'branchId', 'branchName', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'createdAt', 'updatedAt']) &&
+                         isValidEmployee(incoming());
+        allow update: if isOwner(userId) && isValidId(employeeId) &&
+                         isValidEmployee(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeCode', 'fullName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(employeeId);
+      }
+
+      match /shifts/{shiftId} {
+        allow get: if isOwner(userId) && isValidId(shiftId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(shiftId) &&
+                         incoming().keys().hasAll(['name', 'startTime', 'endTime', 'graceMinutes', 'nightShift', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'startTime', 'endTime', 'graceMinutes', 'nightShift', 'createdAt', 'updatedAt']) &&
+                         isValidWorkShift(incoming());
+        allow update: if isOwner(userId) && isValidId(shiftId) &&
+                         isValidWorkShift(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startTime', 'endTime', 'graceMinutes', 'nightShift', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(shiftId);
+      }
+
+      match /attendance/{attendanceId} {
+        allow get: if isOwner(userId) && isValidId(attendanceId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(attendanceId) &&
+                         incoming().keys().hasAll(['employeeId', 'employeeName', 'branchId', 'branchName', 'shiftName', 'dateKey', 'punchInMs', 'punchOutMs', 'durationMinutes', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeId', 'employeeName', 'branchId', 'branchName', 'shiftId', 'shiftName', 'dateKey', 'punchInMs', 'punchOutMs', 'durationMinutes', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidAttendance(incoming());
+        allow update: if isOwner(userId) && isValidId(attendanceId) &&
+                         isValidAttendance(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['punchOutMs', 'durationMinutes', 'status', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(attendanceId);
+      }
+
+      match /patrolAreas/{areaId} {
+        allow get: if isOwner(userId) && isValidId(areaId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(areaId) &&
+                         incoming().keys().hasAll(['name', 'code', 'branchId', 'branchName', 'expectedRounds', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'code', 'branchId', 'branchName', 'description', 'expectedRounds', 'createdAt', 'updatedAt']) &&
+                         isValidPatrolArea(incoming());
+        allow update: if isOwner(userId) && isValidId(areaId) &&
+                         isValidPatrolArea(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'branchId', 'branchName', 'description', 'expectedRounds', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(areaId);
+      }
+
+      match /patrolLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(logId) &&
+                         incoming().keys().hasAll(['areaId', 'areaName', 'branchId', 'branchName', 'guardName', 'dateKey', 'checkInMs', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['areaId', 'areaName', 'branchId', 'branchName', 'guardName', 'shiftName', 'dateKey', 'checkInMs', 'status', 'remarks', 'photoPath', 'createdAt', 'updatedAt']) &&
+                         isValidPatrolLog(incoming());
+        allow update: if isOwner(userId) && isValidId(logId) &&
+                         isValidPatrolLog(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks', 'photoPath', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      match /tankers/{tankerId} {
+        allow get: if isOwner(userId) && isValidId(tankerId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(tankerId) &&
+                         incoming().keys().hasAll(['vehicleNo', 'vendorName', 'capacityLiters', 'branchId', 'branchName', 'dateKey', 'timeInMs', 'timeOutMs', 'tripNumber', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['vehicleNo', 'vendorName', 'capacityLiters', 'branchId', 'branchName', 'dateKey', 'timeInMs', 'timeOutMs', 'driverName', 'tripNumber', 'remarks', 'photoPath', 'createdAt', 'updatedAt']) &&
+                         isValidTankerLog(incoming());
+        allow update: if isOwner(userId) && isValidId(tankerId) &&
+                         isValidTankerLog(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['timeOutMs', 'remarks', 'photoPath', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(tankerId);
+      }
+
+      match /waterLogs/{waterLogId} {
+        allow get: if isOwner(userId) && isValidId(waterLogId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(waterLogId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'dateKey', 'checkTimeLabel', 'levelPercent', 'levelStatus', 'motorStartMs', 'motorEndMs', 'motorRuntimeMinutes', 'assistantName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'dateKey', 'checkTimeLabel', 'levelPercent', 'levelStatus', 'motorStartMs', 'motorEndMs', 'motorRuntimeMinutes', 'assistantName', 'remarks', 'createdAt', 'updatedAt']) &&
+                         isValidWaterMotorLog(incoming());
+        allow update: if isOwner(userId) && isValidId(waterLogId) &&
+                         isValidWaterMotorLog(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['levelPercent', 'levelStatus', 'motorEndMs', 'motorRuntimeMinutes', 'remarks', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(waterLogId);
+      }
+
+      match /waterSchedules/{scheduleId} {
+        allow get: if isOwner(userId) && isValidId(scheduleId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(scheduleId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'label', 'startTime', 'endTime', 'enabled', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'label', 'startTime', 'endTime', 'enabled', 'createdAt', 'updatedAt']) &&
+                         isValidWaterSchedule(incoming());
+        allow update: if isOwner(userId) && isValidId(scheduleId) &&
+                         isValidWaterSchedule(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['label', 'startTime', 'endTime', 'enabled', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(scheduleId);
+      }
+
+      match /gatePasses/{passId} {
+        allow get: if isOwner(userId) && isValidId(passId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(passId) &&
+                         incoming().keys().hasAll(['passCode', 'passType', 'visitorName', 'visitorPhone', 'purpose', 'hostName', 'hostPhone', 'branchId', 'branchName', 'dateKey', 'timeInMs', 'timeOutMs', 'approvalStatus', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['passCode', 'passType', 'visitorName', 'visitorPhone', 'company', 'purpose', 'vehicleNo', 'hostName', 'hostPhone', 'branchId', 'branchName', 'dateKey', 'timeInMs', 'timeOutMs', 'approvalStatus', 'approvalNote', 'photoPath', 'createdAt', 'updatedAt']) &&
+                         isValidGatePass(incoming());
+        allow update: if isOwner(userId) && isValidId(passId) &&
+                         isValidGatePass(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'approvalNote', 'timeOutMs', 'photoPath', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(passId);
+      }
+
+      match /vehicles/{vehicleId} {
+        allow get: if isOwner(userId) && isValidId(vehicleId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(vehicleId) &&
+                         incoming().keys().hasAll(['plateNumber', 'normalizedPlate', 'ownerName', 'vehicleType', 'branchId', 'branchName', 'authorized', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['plateNumber', 'normalizedPlate', 'ownerName', 'vehicleType', 'branchId', 'branchName', 'authorized', 'remarks', 'createdAt', 'updatedAt']) &&
+                         isValidVehicle(incoming());
+        allow update: if isOwner(userId) && isValidId(vehicleId) &&
+                         isValidVehicle(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['plateNumber', 'normalizedPlate', 'ownerName', 'vehicleType', 'branchId', 'branchName', 'authorized', 'remarks', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(vehicleId);
+      }
+
+      match /onboarding/{onboardingId} {
+        allow get: if isOwner(userId) && isValidId(onboardingId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(onboardingId) &&
+                         incoming().keys().hasAll(['employeeCode', 'fullName', 'phone', 'designation', 'branchId', 'branchName', 'aadhaarNo', 'panNo', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'phone', 'email', 'designation', 'branchId', 'branchName', 'bloodGroup', 'dob', 'prevCompany', 'prevRole', 'prevExperience', 'leavingReason', 'aadhaarNo', 'panNo', 'uanNo', 'esicNo', 'familyMembers', 'rel1Name', 'rel1Phone', 'rel1Address', 'rel2Name', 'rel2Phone', 'rel2Address', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'aadhaarPhotoPath', 'panPhotoPath', 'educationPhotoPath', 'policePhotoPath', 'bankPhotoPath', 'profilePhotoPath', 'empSigPath', 'officerSigPath', 'status', 'approvedBy', 'remarks', 'createdAt', 'updatedAt']) &&
+                         isValidOnboarding(incoming());
+        allow update: if isOwner(userId) && isValidId(onboardingId) &&
+                         isValidOnboarding(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'designation', 'branchId', 'branchName', 'bloodGroup', 'dob', 'prevCompany', 'prevRole', 'prevExperience', 'leavingReason', 'aadhaarNo', 'panNo', 'uanNo', 'esicNo', 'familyMembers', 'rel1Name', 'rel1Phone', 'rel1Address', 'rel2Name', 'rel2Phone', 'rel2Address', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'aadhaarPhotoPath', 'panPhotoPath', 'educationPhotoPath', 'policePhotoPath', 'bankPhotoPath', 'profilePhotoPath', 'empSigPath', 'officerSigPath', 'status', 'approvedBy', 'remarks', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(onboardingId);
+      }
+
+      match /panicAlerts/{alertId} {
+        allow get: if isOwner(userId) && isValidId(alertId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(alertId) &&
+                         incoming().keys().hasAll(['triggeredBy', 'roleLabel', 'branchName', 'emergencyPhone', 'triggeredAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['triggeredBy', 'roleLabel', 'branchName', 'emergencyPhone', 'alertNote', 'triggeredAtMs', 'createdAt']) &&
+                         isValidPanicAlert(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(alertId);
+      }
+    }
+  }
+}

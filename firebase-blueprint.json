@@ -1,0 +1,329 @@
+{
+  "entities": {
+    "OrgSettings": {
+      "title": "OrgSettings",
+      "description": "Organization configuration including emergency panic alarm contact",
+      "type": "object",
+      "properties": {
+        "orgName": { "type": "string" },
+        "emergencyPhone": { "type": "string" },
+        "emergencyLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Set with FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Set with FieldValue.serverTimestamp()" }
+      },
+      "required": ["orgName", "emergencyPhone", "emergencyLabel", "createdAt", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Site branch or client location",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "address": { "type": "string" },
+        "city": { "type": "string" },
+        "supervisorName": { "type": "string" },
+        "supervisorPhone": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "address", "city", "supervisorName", "supervisorPhone", "createdAt", "updatedAt"]
+    },
+    "AccessRole": {
+      "title": "AccessRole",
+      "description": "Client/Manager/Admin access profile with branch assignment and permission tier",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "MANAGER", "CLIENT", "EMPLOYEE"] },
+        "permission": { "type": "string", "enum": ["VIEW_ONLY", "VIEW_AND_DOWNLOAD", "BRANCH_EDITOR", "FULL_ACCESS"] },
+        "assignedBranchId": { "type": "string" },
+        "assignedBranchName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "phone", "role", "permission", "assignedBranchId", "assignedBranchName", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Employee directory record assigned to a branch and shift",
+      "type": "object",
+      "properties": {
+        "employeeCode": { "type": "string" },
+        "fullName": { "type": "string" },
+        "designation": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "shiftId": { "type": "string" },
+        "shiftName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeCode", "fullName", "designation", "phone", "branchId", "branchName", "active", "createdAt", "updatedAt"]
+    },
+    "WorkShift": {
+      "title": "WorkShift",
+      "description": "Configurable work shift definition",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "graceMinutes": { "type": "number" },
+        "nightShift": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "startTime", "endTime", "graceMinutes", "nightShift", "createdAt", "updatedAt"]
+    },
+    "AttendanceLog": {
+      "title": "AttendanceLog",
+      "description": "Employee punch in and punch out attendance record",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "shiftId": { "type": "string" },
+        "shiftName": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "punchInMs": { "type": "number" },
+        "punchOutMs": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["ON_DUTY", "PRESENT", "LATE", "COMPLETED"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeId", "employeeName", "branchId", "branchName", "shiftName", "dateKey", "punchInMs", "punchOutMs", "durationMinutes", "status", "createdAt", "updatedAt"]
+    },
+    "PatrolArea": {
+      "title": "PatrolArea",
+      "description": "Located area checkpoint for night patrolling",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "description": { "type": "string" },
+        "expectedRounds": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "branchId", "branchName", "expectedRounds", "createdAt", "updatedAt"]
+    },
+    "PatrolLog": {
+      "title": "PatrolLog",
+      "description": "Guard night patrol check-in entry",
+      "type": "object",
+      "properties": {
+        "areaId": { "type": "string" },
+        "areaName": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "guardName": { "type": "string" },
+        "shiftName": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "checkInMs": { "type": "number" },
+        "status": { "type": "string", "enum": ["VERIFIED", "ISSUE_REPORTED"] },
+        "remarks": { "type": "string" },
+        "photoPath": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["areaId", "areaName", "branchId", "branchName", "guardName", "dateKey", "checkInMs", "status", "createdAt", "updatedAt"]
+    },
+    "TankerLog": {
+      "title": "TankerLog",
+      "description": "Daily water tanker delivery entry with capacity and trip count",
+      "type": "object",
+      "properties": {
+        "vehicleNo": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "capacityLiters": { "type": "number" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "timeInMs": { "type": "number" },
+        "timeOutMs": { "type": "number" },
+        "driverName": { "type": "string" },
+        "tripNumber": { "type": "number" },
+        "remarks": { "type": "string" },
+        "photoPath": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleNo", "vendorName", "capacityLiters", "branchId", "branchName", "dateKey", "timeInMs", "timeOutMs", "tripNumber", "createdAt", "updatedAt"]
+    },
+    "WaterMotorLog": {
+      "title": "WaterMotorLog",
+      "description": "Water level check and pump motor start/end runtime entry",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "checkTimeLabel": { "type": "string" },
+        "levelPercent": { "type": "number" },
+        "levelStatus": { "type": "string", "enum": ["LOW", "NORMAL", "FULL", "OVERFLOW"] },
+        "motorStartMs": { "type": "number" },
+        "motorEndMs": { "type": "number" },
+        "motorRuntimeMinutes": { "type": "number" },
+        "assistantName": { "type": "string" },
+        "remarks": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "branchName", "dateKey", "checkTimeLabel", "levelPercent", "levelStatus", "motorStartMs", "motorEndMs", "motorRuntimeMinutes", "assistantName", "createdAt", "updatedAt"]
+    },
+    "WaterSchedule": {
+      "title": "WaterSchedule",
+      "description": "Scheduled water pump motor operation window",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "label": { "type": "string" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "branchName", "label", "startTime", "endTime", "enabled", "createdAt", "updatedAt"]
+    },
+    "GatePass": {
+      "title": "GatePass",
+      "description": "Visitor, vendor, works, and delivery gate pass with WhatsApp approval status",
+      "type": "object",
+      "properties": {
+        "passCode": { "type": "string" },
+        "passType": { "type": "string", "enum": ["VISITOR", "VENDOR", "WORKS", "DELIVERY"] },
+        "visitorName": { "type": "string" },
+        "visitorPhone": { "type": "string" },
+        "company": { "type": "string" },
+        "purpose": { "type": "string" },
+        "vehicleNo": { "type": "string" },
+        "hostName": { "type": "string" },
+        "hostPhone": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "timeInMs": { "type": "number" },
+        "timeOutMs": { "type": "number" },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "DECLINED"] },
+        "approvalNote": { "type": "string" },
+        "photoPath": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["passCode", "passType", "visitorName", "visitorPhone", "purpose", "hostName", "hostPhone", "branchId", "branchName", "dateKey", "timeInMs", "timeOutMs", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "RegisteredVehicle": {
+      "title": "RegisteredVehicle",
+      "description": "Authorized vehicle registry for live photo plate verification",
+      "type": "object",
+      "properties": {
+        "plateNumber": { "type": "string" },
+        "normalizedPlate": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "vehicleType": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "authorized": { "type": "boolean" },
+        "remarks": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plateNumber", "normalizedPlate", "ownerName", "vehicleType", "branchId", "branchName", "authorized", "createdAt", "updatedAt"]
+    },
+    "OnboardingRecord": {
+      "title": "OnboardingRecord",
+      "description": "Employee pre-onboarding dossier with statutory IDs, family, bank, documents, signatures, and approval status",
+      "type": "object",
+      "properties": {
+        "employeeCode": { "type": "string" },
+        "fullName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "designation": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "bloodGroup": { "type": "string" },
+        "dob": { "type": "string" },
+        "prevCompany": { "type": "string" },
+        "prevRole": { "type": "string" },
+        "prevExperience": { "type": "string" },
+        "leavingReason": { "type": "string" },
+        "aadhaarNo": { "type": "string" },
+        "panNo": { "type": "string" },
+        "uanNo": { "type": "string" },
+        "esicNo": { "type": "string" },
+        "familyMembers": { "type": "array" },
+        "rel1Name": { "type": "string" },
+        "rel1Phone": { "type": "string" },
+        "rel1Address": { "type": "string" },
+        "rel2Name": { "type": "string" },
+        "rel2Phone": { "type": "string" },
+        "rel2Address": { "type": "string" },
+        "bankHolder": { "type": "string" },
+        "bankAccount": { "type": "string" },
+        "bankIfsc": { "type": "string" },
+        "bankName": { "type": "string" },
+        "aadhaarPhotoPath": { "type": "string" },
+        "panPhotoPath": { "type": "string" },
+        "educationPhotoPath": { "type": "string" },
+        "policePhotoPath": { "type": "string" },
+        "bankPhotoPath": { "type": "string" },
+        "profilePhotoPath": { "type": "string" },
+        "empSigPath": { "type": "string" },
+        "officerSigPath": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED"] },
+        "approvedBy": { "type": "string" },
+        "remarks": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeCode", "fullName", "phone", "designation", "branchId", "branchName", "aadhaarNo", "panNo", "bankHolder", "bankAccount", "bankIfsc", "bankName", "status", "createdAt", "updatedAt"]
+    },
+    "PanicAlert": {
+      "title": "PanicAlert",
+      "description": "Emergency SOS panic alert trigger log",
+      "type": "object",
+      "properties": {
+        "triggeredBy": { "type": "string" },
+        "roleLabel": { "type": "string" },
+        "branchName": { "type": "string" },
+        "emergencyPhone": { "type": "string" },
+        "alertNote": { "type": "string" },
+        "triggeredAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["triggeredBy", "roleLabel", "branchName", "emergencyPhone", "triggeredAtMs", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": { "schema": { "$ref": "#/entities/OrgSettings" }, "description": "Organization settings" },
+    "/users/{userId}/branches/{branchId}": { "schema": { "$ref": "#/entities/Branch" }, "description": "Branches" },
+    "/users/{userId}/accessRoles/{roleId}": { "schema": { "$ref": "#/entities/AccessRole" }, "description": "Role permissions" },
+    "/users/{userId}/employees/{employeeId}": { "schema": { "$ref": "#/entities/Employee" }, "description": "Employees" },
+    "/users/{userId}/shifts/{shiftId}": { "schema": { "$ref": "#/entities/WorkShift" }, "description": "Shifts" },
+    "/users/{userId}/attendance/{attendanceId}": { "schema": { "$ref": "#/entities/AttendanceLog" }, "description": "Attendance logs" },
+    "/users/{userId}/patrolAreas/{areaId}": { "schema": { "$ref": "#/entities/PatrolArea" }, "description": "Patrol areas" },
+    "/users/{userId}/patrolLogs/{logId}": { "schema": { "$ref": "#/entities/PatrolLog" }, "description": "Patrol check-ins" },
+    "/users/{userId}/tankers/{tankerId}": { "schema": { "$ref": "#/entities/TankerLog" }, "description": "Water tanker logs" },
+    "/users/{userId}/waterLogs/{waterLogId}": { "schema": { "$ref": "#/entities/WaterMotorLog" }, "description": "Water level & motor logs" },
+    "/users/{userId}/waterSchedules/{scheduleId}": { "schema": { "$ref": "#/entities/WaterSchedule" }, "description": "Motor schedules" },
+    "/users/{userId}/gatePasses/{passId}": { "schema": { "$ref": "#/entities/GatePass" }, "description": "Gate passes & visitors" },
+    "/users/{userId}/vehicles/{vehicleId}": { "schema": { "$ref": "#/entities/RegisteredVehicle" }, "description": "Authorized vehicles" },
+    "/users/{userId}/onboarding/{onboardingId}": { "schema": { "$ref": "#/entities/OnboardingRecord" }, "description": "Pre-onboarding records" },
+    "/users/{userId}/panicAlerts/{alertId}": { "schema": { "$ref": "#/entities/PanicAlert" }, "description": "SOS panic alerts" }
+  }
+}

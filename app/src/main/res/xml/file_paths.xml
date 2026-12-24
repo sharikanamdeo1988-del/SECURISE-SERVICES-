@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="erp_captures" path="captures/" />
+    <cache-path name="erp_reports" path="reports/" />
+    <cache-path name="erp_apk_share" path="apk/" />
+    <files-path name="erp_docs" path="docs/" />
+    <files-path name="erp_signatures" path="signatures/" />
+    <files-path name="erp_idcards" path="idcards/" />
+    <files-path name="erp_exports" path="exports/" />
+</paths>

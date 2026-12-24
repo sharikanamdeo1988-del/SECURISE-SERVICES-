@@ -1,0 +1,42 @@
+<resources>
+    <string name="app_name">ShiftGuard ERP</string>
+    <string name="brand_tagline">Workforce, Gate &amp; Facility Operations</string>
+    <string name="auth_headline">Unified Site Operations</string>
+    <string name="auth_subtitle">Sign in with Google to sync branches, employee attendance, night patrolling, water tankers, gate passes, pre-onboarding, and PDF/Excel reports.</string>
+    <string name="auth_sign_in_google">Sign in with Google</string>
+    <string name="auth_security_note">Secured with Google Sign-In and organization-scoped Cloud Firestore rules.</string>
+
+    <string name="nav_home">Command</string>
+    <string name="nav_attendance">Shifts</string>
+    <string name="nav_ops">Site Ops</string>
+    <string name="nav_gate">Gate Pass</string>
+    <string name="nav_admin">Admin</string>
+    <string name="nav_reports">Reports</string>
+    <string name="nav_onboarding">Onboarding</string>
+    <string name="nav_directory">Directory</string>
+
+    <string name="panic_sos">SOS</string>
+    <string name="panic_title">Emergency Panic Alarm</string>
+    <string name="panic_subtitle">Immediately alerts and dials your organization\'s configured emergency contact.</string>
+    <string name="panic_call_now">Call Emergency Now</string>
+    <string name="panic_send_alert">Send SOS Alert</string>
+    <string name="panic_cancel">Cancel</string>
+
+    <string name="cd_brand_mark">ShiftGuard ERP logo</string>
+    <string name="cd_panic_button">Trigger emergency panic alarm</string>
+    <string name="cd_switch_role">Switch role or mode</string>
+    <string name="cd_switch_branch">Select branch</string>
+    <string name="cd_sign_out">Sign out</string>
+    <string name="cd_call_employee">Call employee</string>
+    <string name="cd_delete_item">Delete item</string>
+    <string name="cd_capture_photo">Capture live photo</string>
+    <string name="cd_pick_photo">Choose photo from gallery</string>
+    <string name="cd_remove_photo">Remove photo</string>
+    <string name="cd_whatsapp_send">Send approval via WhatsApp</string>
+    <string name="cd_download_pdf">Download PDF report</string>
+    <string name="cd_download_excel">Download Excel report</string>
+    <string name="cd_share_apk">Share app APK</string>
+    <string name="cd_preview_id_card">View Employee ID card</string>
+    <string name="cd_clear_signature">Clear signature</string>
+    <string name="cd_add_entry">Add new entry</string>
+</resources>
