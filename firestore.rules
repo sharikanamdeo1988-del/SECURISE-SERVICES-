@@ -73,6 +73,10 @@ service cloud.firestore {
              d.permission in ['VIEW_ONLY', 'VIEW_AND_DOWNLOAD', 'BRANCH_EDITOR', 'FULL_ACCESS'] &&
              isStr(d.assignedBranchId, 128) &&
              isStr(d.assignedBranchName, 120) &&
+             isOptStr(d, 'loginId', 60) &&
+             isOptStr(d, 'loginPasswordHash', 200) &&
+             isOptBool(d, 'loginEnabled') &&
+             (!('passwordUpdatedAtMs' in d) || isNonNegNum(d.passwordUpdatedAtMs)) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
@@ -88,6 +92,9 @@ service cloud.firestore {
              isOptStr(d, 'shiftId', 128) &&
              isOptStr(d, 'shiftName', 100) &&
              d.active is bool &&
+             isOptStr(d, 'loginPasswordHash', 200) &&
+             isOptBool(d, 'loginEnabled') &&
+             (!('passwordUpdatedAtMs' in d) || isNonNegNum(d.passwordUpdatedAtMs)) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
@@ -505,12 +512,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(roleId) &&
                          incoming().keys().hasAll(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'loginId', 'loginPasswordHash', 'loginEnabled', 'passwordUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidAccessRole(incoming());
         allow update: if isOwner(userId) && isValidId(roleId) &&
                          isValidAccessRole(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'loginId', 'loginPasswordHash', 'loginEnabled', 'passwordUpdatedAtMs', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(roleId);
       }
 
@@ -519,12 +526,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(employeeId) &&
                          incoming().keys().hasAll(['employeeCode', 'fullName', 'designation', 'phone', 'branchId', 'branchName', 'active', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'loginPasswordHash', 'loginEnabled', 'passwordUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidEmployee(incoming());
         allow update: if isOwner(userId) && isValidId(employeeId) &&
                          isValidEmployee(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'loginPasswordHash', 'loginEnabled', 'passwordUpdatedAtMs', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(employeeId);
       }
 

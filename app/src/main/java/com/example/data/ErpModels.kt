@@ -206,6 +206,10 @@ data class AccessRole(
     val permission: String = AccessPermission.VIEW_AND_DOWNLOAD.name,
     val assignedBranchId: String = "",
     val assignedBranchName: String = "All Branches",
+    val loginId: String = "",
+    val loginPasswordHash: String = "",
+    val loginEnabled: Boolean = true,
+    val passwordUpdatedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -225,6 +229,9 @@ data class Employee(
     val shiftId: String = "",
     val shiftName: String = "",
     val active: Boolean = true,
+    val loginPasswordHash: String = "",
+    val loginEnabled: Boolean = true,
+    val passwordUpdatedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

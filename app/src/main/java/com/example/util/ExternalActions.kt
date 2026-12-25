@@ -131,6 +131,100 @@ object ExternalActions {
         runCatching { context.startActivity(share) }
     }
 
+    fun sendEmployeeCredentialsViaWhatsApp(
+        context: Context,
+        orgName: String,
+        employeeName: String,
+        employeeId: String,
+        rawPassword: String,
+        phone: String,
+        branchName: String,
+        designation: String
+    ) {
+        val msg = buildString {
+            appendLine("*$orgName — Employee App Login Details*")
+            appendLine("Hello *$employeeName*,")
+            appendLine("Your Employee Login credentials are ready:")
+            appendLine()
+            appendLine("Employee ID: *$employeeId*")
+            appendLine("Password: *$rawPassword*")
+            if (designation.isNotBlank()) appendLine("Designation: $designation")
+            if (branchName.isNotBlank()) appendLine("Branch: $branchName")
+            appendLine()
+            appendLine("Open the *$orgName* app, choose *Employee ID*, and sign in with the above ID and Password.")
+            appendLine("Please keep your password confidential.")
+        }
+        sendWhatsAppText(context, phone, msg, "Send Employee Login Details")
+    }
+
+    fun sendAdminCredentialsViaWhatsApp(
+        context: Context,
+        orgName: String,
+        name: String,
+        roleLabel: String,
+        loginId: String,
+        rawPassword: String,
+        phone: String,
+        branchName: String,
+        permissionLabel: String
+    ) {
+        val msg = buildString {
+            appendLine("*$orgName — Admin Panel Login Details*")
+            appendLine("Hello *$name*,")
+            appendLine("Your *$roleLabel* panel credentials are ready:")
+            appendLine()
+            appendLine("Login ID: *$loginId*")
+            appendLine("Password: *$rawPassword*")
+            appendLine("Access: $permissionLabel")
+            if (branchName.isNotBlank()) appendLine("Branch: $branchName")
+            appendLine()
+            appendLine("Open the *$orgName* app, choose *Admin ID*, and sign in with the above Login ID and Password.")
+            appendLine("Please keep your password confidential.")
+        }
+        sendWhatsAppText(context, phone, msg, "Send Admin Login Details")
+    }
+
+    private fun sendWhatsAppText(context: Context, phone: String, message: String, chooserTitle: String) {
+        val digits = phone.filter { it.isDigit() }
+        val normalizedPhone = when {
+            digits.length == 10 -> "91$digits"
+            digits.isNotEmpty() -> digits
+            else -> ""
+        }
+        if (normalizedPhone.isNotEmpty()) {
+            val waUrl = "https://api.whatsapp.com/send?phone=$normalizedPhone&text=${Uri.encode(message)}"
+            val directIntent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (directIntent.resolveActivity(context.packageManager) != null) {
+                runCatching {
+                    context.startActivity(directIntent)
+                    return
+                }
+            }
+        }
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+            setPackage("com.whatsapp")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val launchedWa = runCatching {
+            context.startActivity(sendIntent)
+            true
+        }.getOrDefault(false)
+        if (!launchedWa) {
+            val fallback = Intent.createChooser(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, message)
+                },
+                chooserTitle
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            runCatching { context.startActivity(fallback) }
+        }
+    }
+
     fun shareFile(context: Context, uri: Uri, mimeType: String, chooserTitle: String) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = mimeType

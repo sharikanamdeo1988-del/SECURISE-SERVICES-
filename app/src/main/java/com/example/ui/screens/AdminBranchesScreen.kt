@@ -20,16 +20,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CorporateFare
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -58,6 +63,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AccessPermission
@@ -71,11 +78,14 @@ import com.example.data.OrgSettings
 import com.example.data.PanicAlert
 import com.example.data.UserRole
 import com.example.data.formatDateTime
+import com.example.ui.components.CredentialEditorDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ErpCard
 import com.example.ui.components.PickerDropdownField
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.AmberSoft
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CrimsonSoft
 import com.example.ui.theme.EmeraldSoft
@@ -87,6 +97,7 @@ import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SlateNavy900
 import com.example.ui.theme.TealSoft
 import com.example.ui.theme.TealWater
+import com.example.util.CredentialManagerUtil
 import com.example.util.ExternalActions
 import com.example.util.LocationHelper
 import kotlinx.coroutines.launch
@@ -111,12 +122,15 @@ fun AdminBranchesScreen(
     onDeleteBranch: (String) -> Unit,
     onAddRole: (AccessRole) -> Unit,
     onUpdateRolePerm: (String, AccessPermission) -> Unit,
+    onUpdateRoleCredentials: (id: String, loginId: String, phone: String, passwordHash: String?, loginEnabled: Boolean) -> Unit,
     onDeleteRole: (String) -> Unit,
     onAddEmployee: (Employee) -> Unit,
+    onUpdateEmployeeCredentials: (id: String, employeeCode: String, phone: String, passwordHash: String?, loginEnabled: Boolean) -> Unit,
     onDeleteEmployee: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val currentOrgName = settings?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
 
     var showAddBranch by remember { mutableStateOf(false) }
@@ -124,6 +138,8 @@ fun AdminBranchesScreen(
     var showAddEmp by remember { mutableStateOf(false) }
     var showAddDept by remember { mutableStateOf(false) }
     var showAddDesig by remember { mutableStateOf(false) }
+    var editingEmpCred by remember { mutableStateOf<Employee?>(null) }
+    var editingRoleCred by remember { mutableStateOf<AccessRole?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         PrimaryScrollableTabRow(selectedTabIndex = selectedTab, edgePadding = 12.dp) {
@@ -260,29 +276,69 @@ fun AdminBranchesScreen(
                         val meta = listOf(e.departmentName, e.designation, e.branchName)
                             .filter { it.isNotBlank() }
                             .joinToString(" · ")
+                        val hasCred = e.loginPasswordHash.isNotBlank()
                         ErpCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(e.fullName, style = MaterialTheme.typography.titleMedium, color = SlateNavy900)
                                     Text(meta, style = MaterialTheme.typography.bodySmall, color = SlateMuted)
                                     Text(e.phone, style = MonoCodeStyle, color = SapphirePrimary)
-                                }
-                                Button(
-                                    onClick = { ExternalActions.dialPhone(context, e.phone) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(Icons.Outlined.Call, contentDescription = stringResource(R.string.cd_call_employee), modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Call")
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        StatusPill(
+                                            text = "ID: ${e.employeeCode.ifBlank { "Unset" }}",
+                                            color = SapphirePrimary,
+                                            background = SapphireSoft
+                                        )
+                                        StatusPill(
+                                            text = when {
+                                                !hasCred -> "No Password"
+                                                e.loginEnabled -> "Login Active"
+                                                else -> "Disabled"
+                                            },
+                                            color = when {
+                                                !hasCred -> AmberWarning
+                                                e.loginEnabled -> EmeraldSuccess
+                                                else -> CrimsonAlert
+                                            },
+                                            background = when {
+                                                !hasCred -> AmberSoft
+                                                e.loginEnabled -> EmeraldSoft
+                                                else -> CrimsonSoft
+                                            }
+                                        )
+                                    }
                                 }
                                 if (activeRole.role == UserRole.SUPER_ADMIN) {
                                     IconButton(onClick = { onDeleteEmployee(e.id) }) {
                                         Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { ExternalActions.dialPhone(context, e.phone) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Outlined.Call, contentDescription = stringResource(R.string.cd_call_employee), modifier = Modifier.size(16.dp), tint = EmeraldSuccess)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Call", color = EmeraldSuccess)
+                                }
+                                if (activeRole.canAddOrEdit) {
+                                    Button(
+                                        onClick = { editingEmpCred = e },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.weight(1.3f).testTag("emp_login_wa_${e.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(if (hasCred) "Edit Login / WA" else "Set Login / WA")
                                     }
                                 }
                             }
@@ -466,16 +522,44 @@ fun AdminBranchesScreen(
                     }
 
                     items(roles, key = { it.id }) { role ->
+                        val hasCred = role.loginId.isNotBlank() && role.loginPasswordHash.isNotBlank()
                         ErpCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(role.name, style = MaterialTheme.typography.titleSmall, color = SlateNavy900)
                                     Text("${UserRole.fromRaw(role.role).label} · ${role.assignedBranchName}", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
-                                    Spacer(Modifier.height(6.dp))
+                                    if (role.phone.isNotBlank()) {
+                                        Text(role.phone, style = MonoCodeStyle, color = SapphirePrimary)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        StatusPill(
+                                            text = "ID: ${role.loginId.ifBlank { "Not Set" }}",
+                                            color = SapphirePrimary,
+                                            background = SapphireSoft
+                                        )
+                                        StatusPill(
+                                            text = when {
+                                                !hasCred -> "No Password"
+                                                role.loginEnabled -> "Login Active"
+                                                else -> "Disabled"
+                                            },
+                                            color = when {
+                                                !hasCred -> AmberWarning
+                                                role.loginEnabled -> EmeraldSuccess
+                                                else -> CrimsonAlert
+                                            },
+                                            background = when {
+                                                !hasCred -> AmberSoft
+                                                role.loginEnabled -> EmeraldSoft
+                                                else -> CrimsonSoft
+                                            }
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
                                     PickerDropdownField(
                                         label = "Permission",
                                         selectedLabel = AccessPermission.fromRaw(role.permission).label,
@@ -492,6 +576,19 @@ fun AdminBranchesScreen(
                                     IconButton(onClick = { onDeleteRole(role.id) }) {
                                         Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
                                     }
+                                }
+                            }
+                            if (activeRole.role == UserRole.SUPER_ADMIN) {
+                                Spacer(Modifier.height(8.dp))
+                                Button(
+                                    onClick = { editingRoleCred = role },
+                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("role_login_wa_${role.id}")
+                                ) {
+                                    Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (hasCred) "Edit Admin Login / Send WhatsApp" else "Generate Admin Login / Send WhatsApp")
                                 }
                             }
                         }
@@ -723,6 +820,9 @@ fun AdminBranchesScreen(
 
     if (showAddEmp) {
         var name by remember { mutableStateOf("") }
+        var empId by remember { mutableStateOf(CredentialManagerUtil.generateEmployeeId("", employees.size + 1)) }
+        var empPwd by remember { mutableStateOf(CredentialManagerUtil.generateStrongPassword(8)) }
+        var showPwd by remember { mutableStateOf(true) }
         var deptName by remember { mutableStateOf(departments.firstOrNull()?.name.orEmpty()) }
         var desig by remember { mutableStateOf(designations.firstOrNull()?.name ?: "Security Guard") }
         var phone by remember { mutableStateOf("") }
@@ -733,16 +833,56 @@ fun AdminBranchesScreen(
                 .ifEmpty { designations }
         }
 
+        val submitEmployee: (Boolean) -> Unit = { sendWa ->
+            val cleanName = name.trim()
+            val cleanPhone = phone.trim()
+            val cleanId = empId.trim().ifBlank { CredentialManagerUtil.generateEmployeeId(cleanName, employees.size + 1) }
+            val cleanPwd = empPwd.trim().ifBlank { CredentialManagerUtil.generateStrongPassword(8) }
+            if (cleanName.isNotBlank() && cleanPhone.isNotBlank()) {
+                val hash = CredentialManagerUtil.hashPassword(cleanPwd)
+                onAddEmployee(
+                    Employee(
+                        employeeCode = cleanId,
+                        fullName = cleanName,
+                        departmentName = deptName,
+                        designation = desig,
+                        phone = cleanPhone,
+                        branchId = branch?.id.orEmpty(),
+                        branchName = branch?.name ?: "Main Site",
+                        loginPasswordHash = hash,
+                        loginEnabled = true,
+                        passwordUpdatedAtMs = System.currentTimeMillis()
+                    )
+                )
+                if (sendWa) {
+                    ExternalActions.sendEmployeeCredentialsViaWhatsApp(
+                        context = context,
+                        orgName = currentOrgName,
+                        employeeName = cleanName,
+                        employeeId = cleanId,
+                        rawPassword = cleanPwd,
+                        phone = cleanPhone,
+                        branchName = branch?.name ?: "Main Site",
+                        designation = desig
+                    )
+                }
+                showAddEmp = false
+            } else {
+                onShowMessage("Enter employee name and mobile number.")
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { showAddEmp = false },
             containerColor = Color.White,
-            title = { Text("Add Employee to Directory") },
+            title = { Text("Add Employee & Auto Login") },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Mobile Number (WhatsApp) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
                     if (departments.isNotEmpty()) {
                         PickerDropdownField(
                             label = "Department",
@@ -765,28 +905,57 @@ fun AdminBranchesScreen(
                     } else {
                         OutlinedTextField(value = desig, onValueChange = { desig = it }, label = { Text("Designation") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Mobile Number *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (branches.isNotEmpty()) {
                         PickerDropdownField("Branch", branch?.name ?: "Select Branch", branches, { it.name }, { branch = it })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = empId,
+                            onValueChange = { empId = it.trim().uppercase() },
+                            label = { Text("Employee Login ID") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { empId = CredentialManagerUtil.generateEmployeeId(name, employees.size + 1) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(52.dp)
+                        ) { Icon(Icons.Outlined.Autorenew, contentDescription = "Auto ID", modifier = Modifier.size(18.dp)) }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = empPwd,
+                            onValueChange = { empPwd = it },
+                            label = { Text("Auto Password") },
+                            singleLine = true,
+                            visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showPwd = !showPwd }) {
+                                    Icon(if (showPwd) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, contentDescription = "Toggle password")
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { empPwd = CredentialManagerUtil.generateStrongPassword(8); showPwd = true },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(52.dp)
+                        ) { Icon(Icons.Outlined.Autorenew, contentDescription = "Auto Password", modifier = Modifier.size(18.dp)) }
+                    }
+                    Button(
+                        onClick = { submitEmployee(true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save & Send on WhatsApp")
                     }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    if (name.isNotBlank() && phone.isNotBlank()) {
-                        onAddEmployee(
-                            Employee(
-                                fullName = name,
-                                departmentName = deptName,
-                                designation = desig,
-                                phone = phone,
-                                branchId = branch?.id.orEmpty(),
-                                branchName = branch?.name ?: "Main Site"
-                            )
-                        )
-                        showAddEmp = false
-                    }
-                }) { Text("Save Staff") }
+                Button(onClick = { submitEmployee(false) }) { Text("Save Staff") }
             },
             dismissButton = { TextButton(onClick = { showAddEmp = false }) { Text("Cancel") } }
         )
@@ -796,41 +965,212 @@ fun AdminBranchesScreen(
         var name by remember { mutableStateOf("") }
         var email by remember { mutableStateOf("") }
         var phone by remember { mutableStateOf("") }
-        var role by remember { mutableStateOf(UserRole.CLIENT) }
-        var perm by remember { mutableStateOf(AccessPermission.VIEW_AND_DOWNLOAD) }
+        var role by remember { mutableStateOf(UserRole.MANAGER) }
+        var perm by remember { mutableStateOf(AccessPermission.BRANCH_EDITOR) }
         var branch by remember { mutableStateOf(branches.firstOrNull()) }
+        var loginId by remember { mutableStateOf(CredentialManagerUtil.generateAdminLoginId("MGR", "")) }
+        var pwd by remember { mutableStateOf(CredentialManagerUtil.generateStrongPassword(8)) }
+        var showPwd by remember { mutableStateOf(true) }
+
+        val submitRole: (Boolean) -> Unit = { sendWa ->
+            val cleanName = name.trim()
+            val cleanPhone = phone.trim()
+            val prefix = when (role) {
+                UserRole.SUPER_ADMIN -> "ADM"
+                UserRole.MANAGER -> "MGR"
+                UserRole.CLIENT -> "CLT"
+                UserRole.EMPLOYEE -> "EMP"
+            }
+            val cleanId = loginId.trim().ifBlank { CredentialManagerUtil.generateAdminLoginId(prefix, cleanName) }
+            val cleanPwd = pwd.trim().ifBlank { CredentialManagerUtil.generateStrongPassword(8) }
+            if (cleanName.isNotBlank() && (!sendWa || cleanPhone.isNotBlank())) {
+                val hash = CredentialManagerUtil.hashPassword(cleanPwd)
+                onAddRole(
+                    AccessRole(
+                        name = cleanName,
+                        email = email.trim(),
+                        phone = cleanPhone,
+                        role = role.name,
+                        permission = perm.name,
+                        assignedBranchId = branch?.id.orEmpty(),
+                        assignedBranchName = branch?.name ?: "All Branches",
+                        loginId = cleanId,
+                        loginPasswordHash = hash,
+                        loginEnabled = true,
+                        passwordUpdatedAtMs = System.currentTimeMillis()
+                    )
+                )
+                if (sendWa) {
+                    ExternalActions.sendAdminCredentialsViaWhatsApp(
+                        context = context,
+                        orgName = currentOrgName,
+                        name = cleanName,
+                        roleLabel = role.label,
+                        loginId = cleanId,
+                        rawPassword = cleanPwd,
+                        phone = cleanPhone,
+                        branchName = branch?.name ?: "All Branches",
+                        permissionLabel = perm.label
+                    )
+                }
+                showAddRole = false
+            } else {
+                onShowMessage("Enter name and mobile number for WhatsApp delivery.")
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { showAddRole = false },
             containerColor = Color.White,
-            title = { Text("Add Client / Manager Access") },
+            title = { Text("Add Admin / Manager Login") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    PickerDropdownField("Role", role.label, listOf(UserRole.CLIENT, UserRole.MANAGER, UserRole.SUPER_ADMIN), { it.label }, { role = it })
+                    OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Mobile Number (WhatsApp) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    PickerDropdownField("Role", role.label, listOf(UserRole.SUPER_ADMIN, UserRole.MANAGER, UserRole.CLIENT), { it.label }, {
+                        role = it
+                        val pfx = when (it) {
+                            UserRole.SUPER_ADMIN -> "ADM"
+                            UserRole.MANAGER -> "MGR"
+                            else -> "CLT"
+                        }
+                        loginId = CredentialManagerUtil.generateAdminLoginId(pfx, name)
+                    })
                     PickerDropdownField("Permission", perm.label, AccessPermission.entries, { it.label }, { perm = it })
                     if (branches.isNotEmpty()) {
                         PickerDropdownField("Assigned Branch", branch?.name ?: "All Branches", branches, { it.name }, { branch = it })
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = loginId,
+                            onValueChange = { loginId = it.trim().uppercase() },
+                            label = { Text("Admin Login ID") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val pfx = when (role) {
+                                    UserRole.SUPER_ADMIN -> "ADM"
+                                    UserRole.MANAGER -> "MGR"
+                                    else -> "CLT"
+                                }
+                                loginId = CredentialManagerUtil.generateAdminLoginId(pfx, name)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(52.dp)
+                        ) { Icon(Icons.Outlined.Autorenew, contentDescription = "Auto ID", modifier = Modifier.size(18.dp)) }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = pwd,
+                            onValueChange = { pwd = it },
+                            label = { Text("Auto Password") },
+                            singleLine = true,
+                            visualTransformation = if (showPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showPwd = !showPwd }) {
+                                    Icon(if (showPwd) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, contentDescription = "Toggle password")
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = { pwd = CredentialManagerUtil.generateStrongPassword(8); showPwd = true },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(52.dp)
+                        ) { Icon(Icons.Outlined.Autorenew, contentDescription = "Auto Password", modifier = Modifier.size(18.dp)) }
+                    }
+                    Button(
+                        onClick = { submitRole(true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save & Send on WhatsApp")
+                    }
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    if (name.isNotBlank()) {
-                        onAddRole(
-                            AccessRole(
-                                name = name, email = email, phone = phone,
-                                role = role.name, permission = perm.name,
-                                assignedBranchId = branch?.id.orEmpty(),
-                                assignedBranchName = branch?.name ?: "All Branches"
-                            )
-                        )
-                        showAddRole = false
-                    }
-                }) { Text("Save Access") }
+                Button(onClick = { submitRole(false) }) { Text("Save Access") }
             },
             dismissButton = { TextButton(onClick = { showAddRole = false }) { Text("Cancel") } }
+        )
+    }
+
+    editingEmpCred?.let { emp ->
+        CredentialEditorDialog(
+            title = "Employee Login & WhatsApp",
+            idLabel = "Employee ID",
+            displayName = emp.fullName,
+            subtitle = listOf(emp.designation, emp.branchName).filter { it.isNotBlank() }.joinToString(" · "),
+            initialLoginId = emp.employeeCode,
+            initialPhone = emp.phone,
+            initialEnabled = emp.loginEnabled,
+            hasExistingPassword = emp.loginPasswordHash.isNotBlank(),
+            onGenerateId = { CredentialManagerUtil.generateEmployeeId(emp.fullName, employees.size + 1) },
+            onDismiss = { editingEmpCred = null },
+            onSave = { newId, newPhone, rawPwd, hash, enabled, sendWa ->
+                onUpdateEmployeeCredentials(emp.id, newId, newPhone, hash, enabled)
+                if (sendWa && !rawPwd.isNullOrBlank()) {
+                    ExternalActions.sendEmployeeCredentialsViaWhatsApp(
+                        context = context,
+                        orgName = currentOrgName,
+                        employeeName = emp.fullName,
+                        employeeId = newId,
+                        rawPassword = rawPwd,
+                        phone = newPhone,
+                        branchName = emp.branchName,
+                        designation = emp.designation
+                    )
+                }
+                editingEmpCred = null
+            }
+        )
+    }
+
+    editingRoleCred?.let { r ->
+        val roleObj = UserRole.fromRaw(r.role)
+        val permObj = AccessPermission.fromRaw(r.permission)
+        val prefix = when (roleObj) {
+            UserRole.SUPER_ADMIN -> "ADM"
+            UserRole.MANAGER -> "MGR"
+            else -> "CLT"
+        }
+        CredentialEditorDialog(
+            title = "Admin Panel Login & WhatsApp",
+            idLabel = "Login ID",
+            displayName = r.name,
+            subtitle = "${roleObj.label} · ${permObj.label} · ${r.assignedBranchName}",
+            initialLoginId = r.loginId,
+            initialPhone = r.phone,
+            initialEnabled = r.loginEnabled,
+            hasExistingPassword = r.loginPasswordHash.isNotBlank(),
+            onGenerateId = { CredentialManagerUtil.generateAdminLoginId(prefix, r.name) },
+            onDismiss = { editingRoleCred = null },
+            onSave = { newId, newPhone, rawPwd, hash, enabled, sendWa ->
+                onUpdateRoleCredentials(r.id, newId, newPhone, hash, enabled)
+                if (sendWa && !rawPwd.isNullOrBlank()) {
+                    ExternalActions.sendAdminCredentialsViaWhatsApp(
+                        context = context,
+                        orgName = currentOrgName,
+                        name = r.name,
+                        roleLabel = roleObj.label,
+                        loginId = newId,
+                        rawPassword = rawPwd,
+                        phone = newPhone,
+                        branchName = r.assignedBranchName,
+                        permissionLabel = permObj.label
+                    )
+                }
+                editingRoleCred = null
+            }
         )
     }
 }

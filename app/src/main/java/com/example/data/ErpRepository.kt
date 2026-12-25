@@ -232,6 +232,10 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 "permission" to AccessPermission.fromRaw(r.permission).name,
                 "assignedBranchId" to r.assignedBranchId.take(128),
                 "assignedBranchName" to r.assignedBranchName.take(120),
+                "loginId" to r.loginId.trim().take(60),
+                "loginPasswordHash" to r.loginPasswordHash.take(200),
+                "loginEnabled" to r.loginEnabled,
+                "passwordUpdatedAtMs" to r.passwordUpdatedAtMs,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -247,6 +251,27 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 )
             ).await()
         }
+
+    override suspend fun updateAccessRoleCredentials(
+        id: String,
+        loginId: String,
+        phone: String,
+        passwordHash: String?,
+        loginEnabled: Boolean
+    ): Result<Unit> = safeWrite(OperationType.UPDATE, "accessRoles/$id") { uid ->
+        require(loginId.isNotBlank()) { "Login ID is required." }
+        val updates = mutableMapOf<String, Any>(
+            "loginId" to loginId.trim().take(60),
+            "phone" to phone.trim().take(30),
+            "loginEnabled" to loginEnabled,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (!passwordHash.isNullOrBlank()) {
+            updates["loginPasswordHash"] = passwordHash.take(200)
+            updates["passwordUpdatedAtMs"] = System.currentTimeMillis()
+        }
+        userCol(uid, "accessRoles").document(id).update(updates).await()
+    }
 
     override suspend fun deleteAccessRole(id: String) = deleteDoc("accessRoles", id)
 
@@ -266,10 +291,34 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 "shiftId" to e.shiftId.take(128),
                 "shiftName" to e.shiftName.take(100),
                 "active" to e.active,
+                "loginPasswordHash" to e.loginPasswordHash.take(200),
+                "loginEnabled" to e.loginEnabled,
+                "passwordUpdatedAtMs" to e.passwordUpdatedAtMs,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+    }
+
+    override suspend fun updateEmployeeCredentials(
+        id: String,
+        employeeCode: String,
+        phone: String,
+        passwordHash: String?,
+        loginEnabled: Boolean
+    ): Result<Unit> = safeWrite(OperationType.UPDATE, "employees/$id") { uid ->
+        require(employeeCode.isNotBlank()) { "Employee ID is required." }
+        val updates = mutableMapOf<String, Any>(
+            "employeeCode" to employeeCode.trim().take(40),
+            "phone" to phone.trim().take(30),
+            "loginEnabled" to loginEnabled,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (!passwordHash.isNullOrBlank()) {
+            updates["loginPasswordHash"] = passwordHash.take(200)
+            updates["passwordUpdatedAtMs"] = System.currentTimeMillis()
+        }
+        userCol(uid, "employees").document(id).update(updates).await()
     }
 
     override suspend fun deleteEmployee(id: String) = deleteDoc("employees", id)

@@ -38,8 +38,22 @@ interface ErpDataSource {
     suspend fun deleteBranch(id: String): Result<Unit>
     suspend fun addAccessRole(r: AccessRole): Result<Unit>
     suspend fun updateAccessRolePermission(id: String, permission: AccessPermission): Result<Unit>
+    suspend fun updateAccessRoleCredentials(
+        id: String,
+        loginId: String,
+        phone: String,
+        passwordHash: String?,
+        loginEnabled: Boolean
+    ): Result<Unit>
     suspend fun deleteAccessRole(id: String): Result<Unit>
     suspend fun addEmployee(e: Employee): Result<Unit>
+    suspend fun updateEmployeeCredentials(
+        id: String,
+        employeeCode: String,
+        phone: String,
+        passwordHash: String?,
+        loginEnabled: Boolean
+    ): Result<Unit>
     suspend fun deleteEmployee(id: String): Result<Unit>
     suspend fun addShift(s: WorkShift): Result<Unit>
     suspend fun deleteShift(id: String): Result<Unit>

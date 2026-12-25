@@ -87,9 +87,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.performSignOut
+import com.example.data.AccessPermission
+import com.example.data.ActiveSessionRole
 import com.example.data.AppMode
 import com.example.data.ErpRepository
 import com.example.data.LocalErpDataSource
+import com.example.data.UserRole
 import com.example.ui.components.BrandLogoBadge
 import com.example.ui.components.PanicAlarmDialog
 import com.example.ui.components.RoleAndModeSheet
@@ -117,7 +120,9 @@ import com.example.ui.theme.ShiftGuardTheme
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SlateNavy900
 import com.example.ui.theme.SurfaceWhite
+import com.example.util.CachedLoginIdentity
 import com.example.util.ExternalActions
+import com.example.util.LoginDirectoryCache
 import com.example.viewmodel.ErpViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -166,12 +171,14 @@ private fun ShiftGuardRoot() {
     }
     var currentUser by remember { mutableStateOf(runCatching { Firebase.auth.currentUser }.getOrNull()) }
     var offlineMode by remember { mutableStateOf(prefs.getBoolean("offline_mode_enabled", false)) }
+    var credentialIdentity by remember { mutableStateOf<CachedLoginIdentity?>(null) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
             if (auth.currentUser != null) {
                 offlineMode = false
+                credentialIdentity = null
                 prefs.edit().putBoolean("offline_mode_enabled", false).apply()
             }
         }
@@ -185,6 +192,7 @@ private fun ShiftGuardRoot() {
     }
 
     val user = currentUser
+    val cred = credentialIdentity
     when {
         user != null -> {
             key("cloud_${user.uid}") {
@@ -192,7 +200,33 @@ private fun ShiftGuardRoot() {
                     sessionKey = "cloud_${user.uid}",
                     useCloud = true,
                     userDisplayName = user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Admin",
+                    initialModeOverride = null,
+                    initialRoleOverride = null,
                     onExitOffline = {}
+                )
+            }
+        }
+        cred != null -> {
+            val mappedRole = UserRole.fromRaw(cred.role)
+            val mappedPerm = AccessPermission.fromRaw(cred.permission)
+            val targetMode = if (cred.isAdminPortal) AppMode.ADMIN else AppMode.EMPLOYEE
+            key("cred_${cred.loginId}_${cred.isAdminPortal}") {
+                ErpAppShell(
+                    sessionKey = "cred_${cred.loginId}_${cred.isAdminPortal}",
+                    useCloud = false,
+                    userDisplayName = "${cred.displayName} (${cred.loginId})",
+                    initialModeOverride = targetMode,
+                    initialRoleOverride = ActiveSessionRole(
+                        label = cred.displayName,
+                        role = mappedRole,
+                        permission = mappedPerm,
+                        assignedBranchId = cred.branchId,
+                        assignedBranchName = cred.branchName.ifBlank { if (mappedRole == UserRole.SUPER_ADMIN) "All Branches" else "Assigned Site" }
+                    ),
+                    onExitOffline = {
+                        credentialIdentity = null
+                        offlineMode = false
+                    }
                 )
             }
         }
@@ -202,6 +236,8 @@ private fun ShiftGuardRoot() {
                     sessionKey = "offline_local",
                     useCloud = false,
                     userDisplayName = "Device Admin (Offline)",
+                    initialModeOverride = null,
+                    initialRoleOverride = null,
                     onExitOffline = {
                         offlineMode = false
                         prefs.edit().putBoolean("offline_mode_enabled", false).apply()
@@ -213,12 +249,18 @@ private fun ShiftGuardRoot() {
             AuthScreen(
                 onAuthSuccess = {
                     offlineMode = false
+                    credentialIdentity = null
                     prefs.edit().putBoolean("offline_mode_enabled", false).apply()
                     currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
                 },
                 onContinueOffline = {
+                    credentialIdentity = null
                     offlineMode = true
                     prefs.edit().putBoolean("offline_mode_enabled", true).apply()
+                },
+                onCredentialLogin = { identity ->
+                    offlineMode = false
+                    credentialIdentity = identity
                 }
             )
         }
@@ -231,6 +273,8 @@ private fun ErpAppShell(
     sessionKey: String,
     useCloud: Boolean,
     userDisplayName: String,
+    initialModeOverride: AppMode? = null,
+    initialRoleOverride: ActiveSessionRole? = null,
     onExitOffline: () -> Unit
 ) {
     val context = LocalContext.current
@@ -285,6 +329,17 @@ private fun ErpAppShell(
     val payslips by vm.payslips.collectAsStateWithLifecycle()
     val regularizations by vm.regularizations.collectAsStateWithLifecycle()
     val leaveRequests by vm.leaveRequests.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        if (initialModeOverride != null) vm.setAppMode(initialModeOverride)
+        if (initialRoleOverride != null) vm.setActiveRole(initialRoleOverride)
+    }
+
+    LaunchedEffect(employees, accessRoles) {
+        if (employees.isNotEmpty() || accessRoles.isNotEmpty()) {
+            LoginDirectoryCache.syncFromState(context, employees, accessRoles)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackMsg) {
@@ -599,8 +654,10 @@ private fun ErpAppShell(
                         onDeleteBranch = vm::deleteBranch,
                         onAddRole = vm::addAccessRole,
                         onUpdateRolePerm = vm::updateAccessRolePermission,
+                        onUpdateRoleCredentials = vm::updateAccessRoleCredentials,
                         onDeleteRole = vm::deleteAccessRole,
                         onAddEmployee = vm::addEmployee,
+                        onUpdateEmployeeCredentials = vm::updateEmployeeCredentials,
                         onDeleteEmployee = vm::deleteEmployee,
                         onShowMessage = vm::showMessage
                     )

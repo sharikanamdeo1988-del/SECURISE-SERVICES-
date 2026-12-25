@@ -139,6 +139,28 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         persistToDisk()
     }
 
+    override suspend fun updateAccessRoleCredentials(
+        id: String,
+        loginId: String,
+        phone: String,
+        passwordHash: String?,
+        loginEnabled: Boolean
+    ): Result<Unit> = runCatching {
+        require(loginId.isNotBlank()) { "Login ID is required." }
+        rolesFlow.value = rolesFlow.value.map { r ->
+            if (r.id == id) {
+                r.copy(
+                    loginId = loginId.trim(),
+                    phone = phone.trim(),
+                    loginPasswordHash = if (!passwordHash.isNullOrBlank()) passwordHash else r.loginPasswordHash,
+                    loginEnabled = loginEnabled,
+                    passwordUpdatedAtMs = if (!passwordHash.isNullOrBlank()) System.currentTimeMillis() else r.passwordUpdatedAtMs
+                )
+            } else r
+        }
+        persistToDisk()
+    }
+
     override suspend fun deleteAccessRole(id: String): Result<Unit> = runCatching {
         rolesFlow.value = rolesFlow.value.filterNot { it.id == id }
         persistToDisk()
@@ -151,6 +173,28 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
             employeeCode = e.employeeCode.ifBlank { "EMP-${System.currentTimeMillis() % 10000}" },
             fullName = e.fullName.trim()
         )
+        persistToDisk()
+    }
+
+    override suspend fun updateEmployeeCredentials(
+        id: String,
+        employeeCode: String,
+        phone: String,
+        passwordHash: String?,
+        loginEnabled: Boolean
+    ): Result<Unit> = runCatching {
+        require(employeeCode.isNotBlank()) { "Employee ID is required." }
+        employeesFlow.value = employeesFlow.value.map { e ->
+            if (e.id == id) {
+                e.copy(
+                    employeeCode = employeeCode.trim(),
+                    phone = phone.trim(),
+                    loginPasswordHash = if (!passwordHash.isNullOrBlank()) passwordHash else e.loginPasswordHash,
+                    loginEnabled = loginEnabled,
+                    passwordUpdatedAtMs = if (!passwordHash.isNullOrBlank()) System.currentTimeMillis() else e.passwordUpdatedAtMs
+                )
+            } else e
+        }
         persistToDisk()
     }
 
@@ -725,6 +769,8 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
                     put("id", it.id); put("name", it.name); put("email", it.email); put("phone", it.phone)
                     put("role", it.role); put("permission", it.permission)
                     put("assignedBranchId", it.assignedBranchId); put("assignedBranchName", it.assignedBranchName)
+                    put("loginId", it.loginId); put("loginPasswordHash", it.loginPasswordHash)
+                    put("loginEnabled", it.loginEnabled); put("passwordUpdatedAtMs", it.passwordUpdatedAtMs)
                 }
             }))
             root.put("employees", JSONArray(employeesFlow.value.map {
@@ -734,6 +780,8 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
                     put("phone", it.phone); put("email", it.email)
                     put("branchId", it.branchId); put("branchName", it.branchName)
                     put("shiftId", it.shiftId); put("shiftName", it.shiftName); put("active", it.active)
+                    put("loginPasswordHash", it.loginPasswordHash); put("loginEnabled", it.loginEnabled)
+                    put("passwordUpdatedAtMs", it.passwordUpdatedAtMs)
                 }
             }))
             root.put("shifts", JSONArray(shiftsFlow.value.map {
@@ -951,7 +999,12 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
                 )
             }
             rolesFlow.value = root.optJSONArray("roles").mapObjects { o ->
-                AccessRole(o.optString("id"), o.optString("name"), o.optString("email"), o.optString("phone"), o.optString("role"), o.optString("permission"), o.optString("assignedBranchId"), o.optString("assignedBranchName"))
+                AccessRole(
+                    o.optString("id"), o.optString("name"), o.optString("email"), o.optString("phone"),
+                    o.optString("role"), o.optString("permission"), o.optString("assignedBranchId"),
+                    o.optString("assignedBranchName"), o.optString("loginId"), o.optString("loginPasswordHash"),
+                    o.optBoolean("loginEnabled", true), o.optLong("passwordUpdatedAtMs", 0L)
+                )
             }
             employeesFlow.value = root.optJSONArray("employees").mapObjects { o ->
                 Employee(
@@ -959,7 +1012,8 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
                     o.optString("departmentName"), o.optString("designation"),
                     o.optString("phone"), o.optString("email"), o.optString("branchId"),
                     o.optString("branchName"), o.optString("shiftId"), o.optString("shiftName"),
-                    o.optBoolean("active", true)
+                    o.optBoolean("active", true), o.optString("loginPasswordHash"),
+                    o.optBoolean("loginEnabled", true), o.optLong("passwordUpdatedAtMs", 0L)
                 )
             }
             shiftsFlow.value = root.optJSONArray("shifts").mapObjects { o ->

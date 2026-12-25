@@ -161,12 +161,30 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
     fun addBranch(b: Branch) = runMutation("Branch added.") { repo.addBranch(b) }
     fun deleteBranch(id: String) = runMutation("Branch removed.") { repo.deleteBranch(id) }
 
-    fun addAccessRole(r: AccessRole) = runMutation("Access role added.") { repo.addAccessRole(r) }
+    fun addAccessRole(r: AccessRole) = runMutation("Access role & login credentials saved.") { repo.addAccessRole(r) }
     fun updateAccessRolePermission(id: String, perm: AccessPermission) =
         runMutation("Permission updated to ${perm.label}.") { repo.updateAccessRolePermission(id, perm) }
+    fun updateAccessRoleCredentials(
+        id: String,
+        loginId: String,
+        phone: String,
+        passwordHash: String?,
+        loginEnabled: Boolean
+    ) = runMutation("Admin login credentials updated.") {
+        repo.updateAccessRoleCredentials(id, loginId, phone, passwordHash, loginEnabled)
+    }
     fun deleteAccessRole(id: String) = runMutation("Access role removed.") { repo.deleteAccessRole(id) }
 
-    fun addEmployee(e: Employee) = runMutation("Employee added to directory.") { repo.addEmployee(e) }
+    fun addEmployee(e: Employee) = runMutation("Employee & login credentials saved.") { repo.addEmployee(e) }
+    fun updateEmployeeCredentials(
+        id: String,
+        employeeCode: String,
+        phone: String,
+        passwordHash: String?,
+        loginEnabled: Boolean
+    ) = runMutation("Employee login credentials updated.") {
+        repo.updateEmployeeCredentials(id, employeeCode, phone, passwordHash, loginEnabled)
+    }
     fun deleteEmployee(id: String) = runMutation("Employee removed.") { repo.deleteEmployee(id) }
 
     fun addShift(s: WorkShift) = runMutation("Shift saved.") { repo.addShift(s) }
