@@ -103,7 +103,7 @@ fun AuthScreen(
     val (empAccountCount, adminAccountCount) = remember(context) { LoginDirectoryCache.countAccounts(context) }
 
     // 0 = Employee ID, 1 = Admin ID, 2 = Cloud / Device Setup
-    var authTab by remember { mutableIntStateOf(2) }
+    var authTab by remember { mutableIntStateOf(if (empAccountCount > 0) 0 else 2) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -295,9 +295,9 @@ fun AuthScreen(
                                 ) {
                                     Text(
                                         if (isAdminPortal) {
-                                            "No Admin IDs created on this device yet. Open the Cloud tab to sign in as Owner and generate Admin Login IDs under Admin > Access & SOS."
+                                            "No Admin IDs created on this device yet. Open the Cloud tab to sign in as Owner and generate Admin Login IDs under Branches & Admin > Access & SOS."
                                         } else {
-                                            "No Employee IDs created on this device yet. Open the Cloud tab to sign in as Admin and generate Employee IDs under Admin > Directory."
+                                            "No Employee IDs created on this device yet. Open the Cloud tab to sign in as Admin and create Employee IDs under Employee Login."
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SapphirePrimary,

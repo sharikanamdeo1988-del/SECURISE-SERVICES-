@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Check
@@ -48,9 +49,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.ActiveSessionRole
 import com.example.data.Branch
+import com.example.data.Employee
 import com.example.data.OnboardingRecord
 import com.example.data.OnboardingStatus
 import com.example.data.UserRole
+import com.example.ui.components.CredentialEditorDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ErpCard
 import com.example.ui.components.PhotoCaptureField
@@ -70,6 +73,8 @@ import com.example.ui.theme.SapphirePrimary
 import com.example.ui.theme.SapphireSoft
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SlateNavy900
+import com.example.util.CredentialManagerUtil
+import com.example.util.ExternalActions
 import com.example.util.IdCardGenerator
 
 @Composable
@@ -78,14 +83,18 @@ fun OnboardingScreen(
     emergencyPhone: String,
     activeRole: ActiveSessionRole,
     branches: List<Branch>,
+    employees: List<Employee>,
     records: List<OnboardingRecord>,
     onSubmit: (OnboardingRecord) -> Unit,
     onUpdateStatus: (OnboardingRecord, OnboardingStatus, String, String) -> Unit,
+    onCreateEmployee: (Employee) -> Unit,
+    onUpdateEmployeeCredentials: (Employee, String, String, String?, Boolean) -> Unit,
     onDelete: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    var credentialRecord by remember { mutableStateOf<OnboardingRecord?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = selectedTab) {
@@ -392,18 +401,40 @@ fun OnboardingScreen(
                             }
                             Spacer(Modifier.height(10.dp))
                             if (st == OnboardingStatus.APPROVED) {
-                                Button(
-                                    onClick = {
-                                        IdCardGenerator.exportIdCardPdf(context, orgName, emergencyPhone, rec)
-                                            .onFailure { onShowMessage("Failed to generate ID card: ${it.localizedMessage}") }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Download / Share Employee ID Card PDF")
+                                val matchedEmp = employees.firstOrNull {
+                                    it.employeeCode.equals(rec.employeeCode, ignoreCase = true) ||
+                                        (rec.phone.isNotBlank() && it.phone == rec.phone && it.fullName.equals(rec.fullName, ignoreCase = true))
+                                }
+                                val hasLogin = matchedEmp?.loginPasswordHash?.isNotBlank() == true
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            IdCardGenerator.exportIdCardPdf(context, orgName, emergencyPhone, rec)
+                                                .onFailure { onShowMessage("Failed to generate ID card: ${it.localizedMessage}") }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Download / Share Employee ID Card PDF")
+                                    }
+                                    if (activeRole.canAddOrEdit) {
+                                        Button(
+                                            onClick = { credentialRecord = rec },
+                                            colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("onboarding_create_login_wa_${rec.employeeCode}")
+                                        ) {
+                                            Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (hasLogin) "Reset Login & Send on WhatsApp" else "Create Login & Send on WhatsApp")
+                                        }
+                                    }
                                 }
                             } else if (activeRole.role == UserRole.SUPER_ADMIN || activeRole.role == UserRole.MANAGER) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -436,5 +467,60 @@ fun OnboardingScreen(
                 }
             }
         }
+    }
+
+    credentialRecord?.let { rec ->
+        val matchedEmp = employees.firstOrNull {
+            it.employeeCode.equals(rec.employeeCode, ignoreCase = true) ||
+                (rec.phone.isNotBlank() && it.phone == rec.phone && it.fullName.equals(rec.fullName, ignoreCase = true))
+        }
+        CredentialEditorDialog(
+            title = "Employee Login & WhatsApp",
+            idLabel = "Employee ID",
+            displayName = rec.fullName,
+            subtitle = "${rec.designation} · ${rec.branchName}",
+            initialLoginId = matchedEmp?.employeeCode?.ifBlank { rec.employeeCode } ?: rec.employeeCode,
+            initialPhone = matchedEmp?.phone?.ifBlank { rec.phone } ?: rec.phone,
+            initialEnabled = matchedEmp?.loginEnabled ?: true,
+            hasExistingPassword = matchedEmp?.loginPasswordHash?.isNotBlank() == true,
+            onGenerateId = { CredentialManagerUtil.generateEmployeeId(rec.fullName, employees.size + 1) },
+            onDismiss = { credentialRecord = null },
+            onSave = { newId, newPhone, rawPwd, pwdHash, enabled, sendWa ->
+                credentialRecord = null
+                if (matchedEmp != null) {
+                    onUpdateEmployeeCredentials(matchedEmp, newId, newPhone, pwdHash, enabled)
+                } else {
+                    onCreateEmployee(
+                        Employee(
+                            employeeCode = newId,
+                            fullName = rec.fullName,
+                            departmentName = rec.departmentName,
+                            designation = rec.designation,
+                            phone = newPhone,
+                            email = rec.email,
+                            branchId = rec.branchId,
+                            branchName = rec.branchName,
+                            shiftName = "General",
+                            active = true,
+                            loginPasswordHash = pwdHash.orEmpty(),
+                            loginEnabled = enabled,
+                            passwordUpdatedAtMs = if (!pwdHash.isNullOrBlank()) System.currentTimeMillis() else 0L
+                        )
+                    )
+                }
+                if (sendWa && !rawPwd.isNullOrBlank()) {
+                    ExternalActions.sendEmployeeCredentialsViaWhatsApp(
+                        context = context,
+                        orgName = orgName,
+                        employeeName = rec.fullName,
+                        employeeId = newId,
+                        rawPassword = rawPwd,
+                        phone = newPhone,
+                        branchName = rec.branchName,
+                        designation = rec.designation
+                    )
+                }
+            }
+        )
     }
 }

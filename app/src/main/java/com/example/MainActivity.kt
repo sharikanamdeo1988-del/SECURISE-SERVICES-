@@ -100,6 +100,7 @@ import com.example.ui.screens.AdminBranchesScreen
 import com.example.ui.screens.ApprovalsScreen
 import com.example.ui.screens.AttendanceScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.EmployeeLoginsScreen
 import com.example.ui.screens.ErpNavTarget
 import com.example.ui.screens.FeedbackChatScreen
 import com.example.ui.screens.GatePassScreen
@@ -148,6 +149,7 @@ private enum class ShellScreen(
     FEEDBACK_CHAT("Feedback & Chat", null, null, "screen_feedback_chat"),
     TICKETS("Complaint Tickets", null, null, "screen_tickets"),
     PAYROLL("Payroll & Payslips", null, null, "screen_payroll"),
+    EMPLOYEE_LOGINS("Employee Logins", null, null, "screen_employee_logins"),
     ADMIN_BRANCHES("Admin & Access", Icons.Outlined.AdminPanelSettings, Icons.Outlined.AdminPanelSettings, "screen_admin")
 }
 
@@ -194,18 +196,6 @@ private fun ShiftGuardRoot() {
     val user = currentUser
     val cred = credentialIdentity
     when {
-        user != null -> {
-            key("cloud_${user.uid}") {
-                ErpAppShell(
-                    sessionKey = "cloud_${user.uid}",
-                    useCloud = true,
-                    userDisplayName = user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Admin",
-                    initialModeOverride = null,
-                    initialRoleOverride = null,
-                    onExitOffline = {}
-                )
-            }
-        }
         cred != null -> {
             val mappedRole = UserRole.fromRaw(cred.role)
             val mappedPerm = AccessPermission.fromRaw(cred.permission)
@@ -225,7 +215,26 @@ private fun ShiftGuardRoot() {
                     ),
                     onExitOffline = {
                         credentialIdentity = null
+                        if (user == null) offlineMode = false
+                    },
+                    onSwitchToEmployeeLogin = { identity ->
+                        credentialIdentity = identity
+                    }
+                )
+            }
+        }
+        user != null -> {
+            key("cloud_${user.uid}") {
+                ErpAppShell(
+                    sessionKey = "cloud_${user.uid}",
+                    useCloud = true,
+                    userDisplayName = user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Admin",
+                    initialModeOverride = null,
+                    initialRoleOverride = null,
+                    onExitOffline = {},
+                    onSwitchToEmployeeLogin = { identity ->
                         offlineMode = false
+                        credentialIdentity = identity
                     }
                 )
             }
@@ -241,6 +250,10 @@ private fun ShiftGuardRoot() {
                     onExitOffline = {
                         offlineMode = false
                         prefs.edit().putBoolean("offline_mode_enabled", false).apply()
+                    },
+                    onSwitchToEmployeeLogin = { identity ->
+                        offlineMode = false
+                        credentialIdentity = identity
                     }
                 )
             }
@@ -275,7 +288,8 @@ private fun ErpAppShell(
     userDisplayName: String,
     initialModeOverride: AppMode? = null,
     initialRoleOverride: ActiveSessionRole? = null,
-    onExitOffline: () -> Unit
+    onExitOffline: () -> Unit,
+    onSwitchToEmployeeLogin: (CachedLoginIdentity) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -429,6 +443,7 @@ private fun ErpAppShell(
             ErpNavTarget.TICKETS -> currentScreen = ShellScreen.TICKETS
             ErpNavTarget.PAYROLL -> currentScreen = ShellScreen.PAYROLL
             ErpNavTarget.REPORTS -> currentScreen = ShellScreen.REPORTS
+            ErpNavTarget.EMPLOYEE_LOGINS -> currentScreen = ShellScreen.EMPLOYEE_LOGINS
             ErpNavTarget.ADMIN_BRANCHES -> {
                 adminInitialTab = 0
                 currentScreen = ShellScreen.ADMIN_BRANCHES
@@ -438,6 +453,72 @@ private fun ErpAppShell(
                 currentScreen = ShellScreen.ADMIN_BRANCHES
             }
         }
+    }
+
+    // Immediate credential cache sync wrappers so newly created IDs/passwords work for login instantaneously.
+    val createEmployeeAndCache: (com.example.data.Employee) -> Unit = { emp ->
+        vm.addEmployee(emp)
+        if (emp.loginPasswordHash.isNotBlank()) {
+            LoginDirectoryCache.upsertEmployee(
+                context = context,
+                id = emp.id,
+                employeeCode = emp.employeeCode,
+                fullName = emp.fullName,
+                phone = emp.phone,
+                branchId = emp.branchId,
+                branchName = emp.branchName,
+                passwordHash = emp.loginPasswordHash,
+                enabled = emp.loginEnabled && emp.active
+            )
+        }
+    }
+    val updateEmployeeCredsAndCache: (com.example.data.Employee, String, String, String?, Boolean) -> Unit =
+        { emp, newCode, newPhone, pwdHash, enabled ->
+            vm.updateEmployeeCredentials(emp.id, newCode, newPhone, pwdHash, enabled)
+            val hashToCache = pwdHash?.takeIf { it.isNotBlank() } ?: emp.loginPasswordHash
+            if (hashToCache.isNotBlank()) {
+                LoginDirectoryCache.upsertEmployee(
+                    context = context,
+                    id = emp.id,
+                    employeeCode = newCode,
+                    fullName = emp.fullName,
+                    phone = newPhone,
+                    branchId = emp.branchId,
+                    branchName = emp.branchName,
+                    passwordHash = hashToCache,
+                    enabled = enabled && emp.active
+                )
+            }
+        }
+    val updateEmployeeCredsByIdAndCache: (String, String, String, String?, Boolean) -> Unit =
+        { id, newCode, newPhone, pwdHash, enabled ->
+            val emp = employees.firstOrNull { it.id == id }
+            if (emp != null) updateEmployeeCredsAndCache(emp, newCode, newPhone, pwdHash, enabled)
+            else vm.updateEmployeeCredentials(id, newCode, newPhone, pwdHash, enabled)
+        }
+    val deleteEmployeeAndCache: (String) -> Unit = { id ->
+        vm.deleteEmployee(id)
+        LoginDirectoryCache.removeEntry(context, id, isAdminPortal = false)
+    }
+    val addRoleAndCache: (com.example.data.AccessRole) -> Unit = { r ->
+        vm.addAccessRole(r)
+        if (r.loginPasswordHash.isNotBlank()) LoginDirectoryCache.upsertAdminRole(context, r)
+    }
+    val updateRoleCredsByIdAndCache: (String, String, String, String?, Boolean) -> Unit =
+        { id, loginId, phone, pwdHash, enabled ->
+            vm.updateAccessRoleCredentials(id, loginId, phone, pwdHash, enabled)
+            val role = accessRoles.firstOrNull { it.id == id }
+            val hashToCache = pwdHash?.takeIf { it.isNotBlank() } ?: role?.loginPasswordHash.orEmpty()
+            if (role != null && hashToCache.isNotBlank()) {
+                LoginDirectoryCache.upsertAdminRole(
+                    context,
+                    role.copy(loginId = loginId, phone = phone, loginPasswordHash = hashToCache, loginEnabled = enabled)
+                )
+            }
+        }
+    val deleteRoleAndCache: (String) -> Unit = { id ->
+        vm.deleteAccessRole(id)
+        LoginDirectoryCache.removeEntry(context, id, isAdminPortal = true)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -574,9 +655,12 @@ private fun ErpAppShell(
                         emergencyPhone = emergencyPhone,
                         activeRole = activeRole,
                         branches = branches,
+                        employees = employees,
                         records = fOnboarding,
                         onSubmit = vm::saveOnboarding,
                         onUpdateStatus = vm::updateOnboardingStatus,
+                        onCreateEmployee = createEmployeeAndCache,
+                        onUpdateEmployeeCredentials = updateEmployeeCredsAndCache,
                         onDelete = vm::deleteOnboarding,
                         onShowMessage = vm::showMessage
                     )
@@ -635,6 +719,18 @@ private fun ErpAppShell(
                         payslips = fPayslips,
                         onShowMessage = vm::showMessage
                     )
+                    ShellScreen.EMPLOYEE_LOGINS -> EmployeeLoginsScreen(
+                        orgName = orgName,
+                        activeRole = activeRole,
+                        branches = branches,
+                        departments = departments,
+                        designations = designations,
+                        employees = fEmployees,
+                        onCreateEmployee = createEmployeeAndCache,
+                        onUpdateCredentials = updateEmployeeCredsAndCache,
+                        onSwitchToEmployeeLogin = onSwitchToEmployeeLogin,
+                        onShowMessage = vm::showMessage
+                    )
                     ShellScreen.ADMIN_BRANCHES -> AdminBranchesScreen(
                         initialTab = adminInitialTab,
                         activeRole = activeRole,
@@ -652,13 +748,13 @@ private fun ErpAppShell(
                         onDeleteDesignation = vm::deleteDesignation,
                         onAddBranch = vm::addBranch,
                         onDeleteBranch = vm::deleteBranch,
-                        onAddRole = vm::addAccessRole,
+                        onAddRole = addRoleAndCache,
                         onUpdateRolePerm = vm::updateAccessRolePermission,
-                        onUpdateRoleCredentials = vm::updateAccessRoleCredentials,
-                        onDeleteRole = vm::deleteAccessRole,
-                        onAddEmployee = vm::addEmployee,
-                        onUpdateEmployeeCredentials = vm::updateEmployeeCredentials,
-                        onDeleteEmployee = vm::deleteEmployee,
+                        onUpdateRoleCredentials = updateRoleCredsByIdAndCache,
+                        onDeleteRole = deleteRoleAndCache,
+                        onAddEmployee = createEmployeeAndCache,
+                        onUpdateEmployeeCredentials = updateEmployeeCredsByIdAndCache,
+                        onDeleteEmployee = deleteEmployeeAndCache,
                         onShowMessage = vm::showMessage
                     )
                 }

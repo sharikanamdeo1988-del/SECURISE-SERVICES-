@@ -91,8 +91,8 @@ object LoginDirectoryCache {
             it.isAdminPortal == isAdminPortal && it.loginId.equals(cleanId, ignoreCase = true)
         } ?: return Result.failure(
             IllegalArgumentException(
-                if (isAdminPortal) "Admin Login ID not found. Create one in Admin > Access & SOS first."
-                else "Employee ID not found. Create one in Admin > Directory first."
+                if (isAdminPortal) "Admin Login ID not found. Create one in Branches & Admin > Access & SOS first."
+                else "Employee ID not found. Create one in Employee Login first."
             )
         )
         if (!match.enabled) {
@@ -104,9 +104,108 @@ object LoginDirectoryCache {
         return Result.success(match)
     }
 
+    fun upsertEmployee(
+        context: Context,
+        id: String,
+        employeeCode: String,
+        fullName: String,
+        phone: String,
+        branchId: String,
+        branchName: String,
+        passwordHash: String,
+        enabled: Boolean
+    ) {
+        val cleanId = employeeCode.trim()
+        if (cleanId.isEmpty() || passwordHash.isBlank()) return
+        val existing = readAll(context).toMutableList()
+        val keyId = id.trim()
+        existing.removeAll {
+            (!it.isAdminPortal) && (
+                (keyId.isNotEmpty() && it.id == keyId) ||
+                    it.loginId.equals(cleanId, ignoreCase = true)
+                )
+        }
+        existing.add(
+            CachedLoginIdentity(
+                id = keyId.ifEmpty { "emp_${cleanId.lowercase()}" },
+                loginId = cleanId,
+                displayName = fullName.trim().ifBlank { cleanId },
+                phone = phone.trim(),
+                isAdminPortal = false,
+                role = UserRole.EMPLOYEE.name,
+                permission = AccessPermission.BRANCH_EDITOR.name,
+                branchId = branchId,
+                branchName = branchName,
+                passwordHash = passwordHash,
+                enabled = enabled
+            )
+        )
+        writeAll(context, existing)
+    }
+
+    fun upsertAdminRole(
+        context: Context,
+        role: AccessRole
+    ) {
+        val cleanId = role.loginId.trim()
+        if (cleanId.isEmpty() || role.loginPasswordHash.isBlank()) return
+        val existing = readAll(context).toMutableList()
+        existing.removeAll {
+            it.isAdminPortal && (
+                (role.id.isNotBlank() && it.id == role.id) ||
+                    it.loginId.equals(cleanId, ignoreCase = true)
+                )
+        }
+        existing.add(
+            CachedLoginIdentity(
+                id = role.id.ifBlank { "adm_${cleanId.lowercase()}" },
+                loginId = cleanId,
+                displayName = role.name.trim().ifBlank { cleanId },
+                phone = role.phone.trim(),
+                isAdminPortal = true,
+                role = role.role,
+                permission = role.permission,
+                branchId = role.assignedBranchId,
+                branchName = role.assignedBranchName,
+                passwordHash = role.loginPasswordHash,
+                enabled = role.loginEnabled
+            )
+        )
+        writeAll(context, existing)
+    }
+
+    fun removeEntry(context: Context, id: String, isAdminPortal: Boolean) {
+        if (id.isBlank()) return
+        val existing = readAll(context).filterNot { it.isAdminPortal == isAdminPortal && it.id == id }
+        writeAll(context, existing)
+    }
+
     fun countAccounts(context: Context): Pair<Int, Int> {
         val list = readAll(context)
         return list.count { !it.isAdminPortal && it.enabled } to list.count { it.isAdminPortal && it.enabled }
+    }
+
+    private fun writeAll(context: Context, entries: List<CachedLoginIdentity>) {
+        val arr = JSONArray()
+        entries.forEach { e ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", e.id)
+                    put("loginId", e.loginId)
+                    put("displayName", e.displayName)
+                    put("phone", e.phone)
+                    put("isAdminPortal", e.isAdminPortal)
+                    put("role", e.role)
+                    put("permission", e.permission)
+                    put("branchId", e.branchId)
+                    put("branchName", e.branchName)
+                    put("passwordHash", e.passwordHash)
+                    put("enabled", e.enabled)
+                }
+            )
+        }
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_ENTRIES, arr.toString()).apply()
     }
 
     private fun readAll(context: Context): List<CachedLoginIdentity> {

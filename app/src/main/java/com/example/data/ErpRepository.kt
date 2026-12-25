@@ -831,6 +831,9 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                     "shiftId" to "",
                     "shiftName" to "General",
                     "active" to true,
+                    "loginPasswordHash" to "",
+                    "loginEnabled" to true,
+                    "passwordUpdatedAtMs" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

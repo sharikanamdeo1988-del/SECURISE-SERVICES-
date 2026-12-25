@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.EditCalendar
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Nightlight
 import androidx.compose.material.icons.outlined.Notifications
@@ -116,7 +117,8 @@ import java.util.Locale
 enum class ErpNavTarget {
     ATTENDANCE, ATTENDANCE_CALENDAR, ATTENDANCE_REQUESTS,
     PATROL, SITE_VISITS, APPROVALS, WATER, GATE_PASS, VEHICLES,
-    ONBOARDING, FEEDBACK_CHAT, TICKETS, PAYROLL, REPORTS, ADMIN_BRANCHES, DIRECTORY
+    ONBOARDING, FEEDBACK_CHAT, TICKETS, PAYROLL, REPORTS,
+    EMPLOYEE_LOGINS, ADMIN_BRANCHES, DIRECTORY
 }
 
 private val SoftIconDisc = Color(0xFFE7ECF3)
@@ -629,7 +631,33 @@ fun HomeDashboardScreen(
                             onNavigate(ErpNavTarget.FEEDBACK_CHAT)
                         }
                     }
-                    if (appMode == AppMode.ADMIN || payslips.isNotEmpty() || panicAlerts.isNotEmpty()) {
+                    if (appMode == AppMode.ADMIN || activeRole.canAddOrEdit || payslips.isNotEmpty() || panicAlerts.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SapphireSoft,
+                            border = BorderStroke(1.dp, SapphirePrimary.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onNavigate(ErpNavTarget.EMPLOYEE_LOGINS) }
+                                .testTag("home_employee_login_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Outlined.Key, contentDescription = null, tint = SapphirePrimary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Employee Login & WhatsApp",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = SapphirePrimary
+                                )
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -637,10 +665,14 @@ fun HomeDashboardScreen(
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = SoftIconDisc,
-                                modifier = Modifier.weight(1f).clickable { onNavigate(ErpNavTarget.ADMIN_BRANCHES) }
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onNavigate(ErpNavTarget.ADMIN_BRANCHES) }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
@@ -652,10 +684,14 @@ fun HomeDashboardScreen(
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = Color(0xFFFEE2E2),
-                                modifier = Modifier.clickable(onClick = onTriggerPanic).testTag("home_panic_button")
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onTriggerPanic)
+                                    .testTag("home_panic_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(Icons.Outlined.WarningAmber, contentDescription = "SOS", tint = AccentRedCheck, modifier = Modifier.size(16.dp))
