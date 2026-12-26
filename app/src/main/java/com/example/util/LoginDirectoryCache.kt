@@ -6,7 +6,10 @@ import com.example.data.AccessRole
 import com.example.data.Employee
 import com.example.data.UserRole
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -36,6 +39,36 @@ object LoginDirectoryCache {
     private const val PREFS_NAME = "shiftguard_login_directory"
     private const val KEY_ENTRIES = "entries_json"
     private const val KEY_APK_URL = "apk_download_url"
+    private const val KEY_ACTIVE_LOGIN_ID = "active_login_id"
+    private const val KEY_ACTIVE_IS_ADMIN = "active_is_admin"
+
+    fun saveActiveSession(context: Context, identity: CachedLoginIdentity) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_ACTIVE_LOGIN_ID, identity.loginId.trim())
+            .putBoolean(KEY_ACTIVE_IS_ADMIN, identity.isAdminPortal)
+            .apply()
+    }
+
+    fun loadActiveSession(context: Context): CachedLoginIdentity? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val loginId = prefs.getString(KEY_ACTIVE_LOGIN_ID, null)?.trim().orEmpty()
+        if (loginId.isEmpty()) return null
+        val isAdmin = prefs.getBoolean(KEY_ACTIVE_IS_ADMIN, false)
+        val match = readAll(context).firstOrNull {
+            it.isAdminPortal == isAdmin && it.loginId.equals(loginId, ignoreCase = true) && it.enabled
+        }
+        if (match == null) clearActiveSession(context)
+        return match
+    }
+
+    fun clearActiveSession(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove(KEY_ACTIVE_LOGIN_ID)
+            .remove(KEY_ACTIVE_IS_ADMIN)
+            .apply()
+    }
 
     fun saveApkDownloadUrl(context: Context, rawUrl: String) {
         val safe = ExternalActions.sanitizeWebUrl(rawUrl)
@@ -139,54 +172,69 @@ object LoginDirectoryCache {
         loginId: String,
         rawPassword: String,
         isAdminPortal: Boolean
-    ): Result<CachedLoginIdentity> = runCatching {
-        val cleanId = loginId.trim()
-        val cleanPwd = rawPassword.trim()
-        require(cleanId.isNotEmpty() && cleanPwd.isNotEmpty()) {
-            "Enter both Login ID and Password."
-        }
-        val key = CredentialManagerUtil.loginDirectoryKey(cleanId, isAdminPortal)
-        require(key.length >= 5) {
-            "Enter a valid ${if (isAdminPortal) "Admin Login ID" else "Employee ID"}."
-        }
-        val db = FirebaseFirestore.getInstance(databaseId)
-        val snap = db.collection("loginDirectory").document(key).get().await()
-        if (!snap.exists()) {
-            throw IllegalArgumentException(
-                if (isAdminPortal) {
-                    "Admin Login ID not found. Make sure Admin created it while signed in with Google Cloud."
-                } else {
-                    "Employee ID not found. Make sure Admin created it while signed in with Google Cloud."
+    ): Result<CachedLoginIdentity> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanId = loginId.trim()
+            val cleanPwd = rawPassword.trim()
+            require(cleanId.isNotEmpty() && cleanPwd.isNotEmpty()) {
+                "Enter both Login ID and Password."
+            }
+            val key = CredentialManagerUtil.loginDirectoryKey(cleanId, isAdminPortal)
+            require(key.length >= 5) {
+                "Enter a valid ${if (isAdminPortal) "Admin Login ID" else "Employee ID"}."
+            }
+            val snap = try {
+                val db = FirebaseFirestore.getInstance(databaseId)
+                db.collection("loginDirectory").document(key).get().await()
+            } catch (e: FirebaseFirestoreException) {
+                val msg = when (e.code) {
+                    FirebaseFirestoreException.Code.UNAVAILABLE,
+                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                        "Internet connection required to verify your login. Please connect to the internet and try again."
+                    FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                        "Login service access was denied. Please update the app or contact your Admin."
+                    else ->
+                        "Could not reach login server (${e.code.name}). Please check your internet and try again."
                 }
+                throw IllegalStateException(msg, e)
+            }
+            if (!snap.exists()) {
+                throw IllegalArgumentException(
+                    if (isAdminPortal) {
+                        "Admin Login ID '$cleanId' was not found. Ask the Owner to open Employee Login > Sync Logins to Cloud while signed in with Google."
+                    } else {
+                        "Employee ID '$cleanId' was not found. Ask your Admin to open Employee Login > Sync Logins to Cloud while signed in with Google."
+                    }
+                )
+            }
+            val enabled = snap.getBoolean("enabled") ?: false
+            if (!enabled) {
+                throw IllegalArgumentException("This login account is currently disabled by Admin.")
+            }
+            val storedHash = snap.getString("passwordHash").orEmpty()
+            if (!CredentialManagerUtil.verifyPassword(cleanPwd, storedHash)) {
+                throw IllegalArgumentException("Incorrect password. Enter the exact password sent on WhatsApp (no extra spaces).")
+            }
+            val safeApk = ExternalActions.sanitizeWebUrl(snap.getString("apkDownloadUrl").orEmpty())
+            val identity = CachedLoginIdentity(
+                id = snap.getString("entityId").orEmpty().ifBlank { key },
+                loginId = snap.getString("loginId").orEmpty().ifBlank { cleanId.uppercase() },
+                displayName = snap.getString("displayName").orEmpty().ifBlank { cleanId.uppercase() },
+                phone = "",
+                isAdminPortal = snap.getBoolean("isAdminPortal") ?: isAdminPortal,
+                role = snap.getString("role").orEmpty().ifBlank { UserRole.EMPLOYEE.name },
+                permission = snap.getString("permission").orEmpty().ifBlank { AccessPermission.BRANCH_EDITOR.name },
+                branchId = snap.getString("branchId").orEmpty(),
+                branchName = snap.getString("branchName").orEmpty(),
+                passwordHash = storedHash,
+                enabled = true,
+                orgName = snap.getString("orgName").orEmpty(),
+                apkDownloadUrl = safeApk
             )
+            upsertIdentity(context, identity)
+            if (safeApk.isNotEmpty()) saveApkDownloadUrl(context, safeApk)
+            identity
         }
-        val enabled = snap.getBoolean("enabled") ?: false
-        if (!enabled) {
-            throw IllegalArgumentException("This login account is currently disabled by Admin.")
-        }
-        val storedHash = snap.getString("passwordHash").orEmpty()
-        if (!CredentialManagerUtil.verifyPassword(cleanPwd, storedHash)) {
-            throw IllegalArgumentException("Incorrect password. Check the exact password sent on WhatsApp.")
-        }
-        val safeApk = ExternalActions.sanitizeWebUrl(snap.getString("apkDownloadUrl").orEmpty())
-        val identity = CachedLoginIdentity(
-            id = snap.getString("entityId").orEmpty().ifBlank { key },
-            loginId = snap.getString("loginId").orEmpty().ifBlank { cleanId.uppercase() },
-            displayName = snap.getString("displayName").orEmpty().ifBlank { cleanId.uppercase() },
-            phone = "",
-            isAdminPortal = snap.getBoolean("isAdminPortal") ?: isAdminPortal,
-            role = snap.getString("role").orEmpty().ifBlank { UserRole.EMPLOYEE.name },
-            permission = snap.getString("permission").orEmpty().ifBlank { AccessPermission.BRANCH_EDITOR.name },
-            branchId = snap.getString("branchId").orEmpty(),
-            branchName = snap.getString("branchName").orEmpty(),
-            passwordHash = storedHash,
-            enabled = true,
-            orgName = snap.getString("orgName").orEmpty(),
-            apkDownloadUrl = safeApk
-        )
-        upsertIdentity(context, identity)
-        if (safeApk.isNotEmpty()) saveApkDownloadUrl(context, safeApk)
-        identity
     }
 
     fun upsertIdentity(context: Context, identity: CachedLoginIdentity) {

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
@@ -127,6 +128,7 @@ fun EmployeeLoginsScreen(
     designations: List<Designation>,
     employees: List<Employee>,
     onSaveApkUrl: (String) -> Unit,
+    onSyncToCloud: () -> Unit = {},
     onCreateEmployee: (Employee) -> Unit,
     onUpdateCredentials: (Employee, String, String, String?, Boolean) -> Unit,
     onSwitchToEmployeeLogin: (CachedLoginIdentity) -> Unit,
@@ -249,6 +251,18 @@ fun EmployeeLoginsScreen(
                         Icon(Icons.Outlined.Share, contentDescription = "Share APK File", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Share APK", maxLines = 1)
+                    }
+                }
+                if (useCloud && activeRole.canAddOrEdit) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onSyncToCloud,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_logins_cloud_button")
+                    ) {
+                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Sync All Logins to Cloud Now", maxLines = 1)
                     }
                 }
             }

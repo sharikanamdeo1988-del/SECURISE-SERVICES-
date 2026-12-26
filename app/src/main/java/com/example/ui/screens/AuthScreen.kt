@@ -25,7 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Badge
-import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Key
@@ -38,6 +37,7 @@ import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -95,7 +95,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
-    onContinueOffline: () -> Unit,
     onCredentialLogin: (CachedLoginIdentity) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -105,8 +104,8 @@ fun AuthScreen(
     val (empAccountCount, adminAccountCount) = remember(context) { LoginDirectoryCache.countAccounts(context) }
     val savedApkUrl = remember(context) { LoginDirectoryCache.getLastApkDownloadUrl(context) }
 
-    // 0 = Employee ID, 1 = Admin ID, 2 = Cloud / Device Setup
-    var authTab by remember { mutableIntStateOf(if (empAccountCount > 0) 0 else 2) }
+    // 0 = Employee ID (default), 1 = Admin ID
+    var authTab by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -218,7 +217,7 @@ fun AuthScreen(
                 }
             }
 
-            // Main Auth Card with Employee ID / Admin ID / Cloud selector
+            // Strictly gated Auth Card: ONLY Employee ID / Admin ID + Password OR free Google Sign-In
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = SurfaceWhite,
@@ -227,10 +226,13 @@ fun AuthScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(11.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // 3-way login mode switcher
+                    val isAdminPortal = authTab == 1
+                    val portalCount = if (isAdminPortal) adminAccountCount else empAccountCount
+
+                    // Clean 2-way credential switcher
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -240,7 +242,7 @@ fun AuthScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         AuthModePill(
-                            label = "Employee",
+                            label = "Employee ID",
                             icon = Icons.Outlined.Badge,
                             selected = authTab == 0,
                             testTag = "auth_tab_employee",
@@ -259,352 +261,250 @@ fun AuthScreen(
                             authTab = 1
                             credError = null
                         }
-                        AuthModePill(
-                            label = "Cloud",
-                            icon = Icons.Outlined.Cloud,
-                            selected = authTab == 2,
-                            testTag = "auth_tab_cloud",
-                            modifier = Modifier.weight(1f)
+                    }
+
+                    Text(
+                        if (isAdminPortal) "Admin Panel Login" else "Employee App Login",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = SlateNavy900
+                    )
+                    Text(
+                        if (isAdminPortal) {
+                            "Sign in with your Admin Login ID & Password or Google account."
+                        } else {
+                            "Sign in with the Employee ID & Password sent on WhatsApp, or use Google Sign-In."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateMuted,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (portalCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = EmeraldSoft,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            authTab = 2
-                            credError = null
-                        }
-                    }
-
-                    when (authTab) {
-                        0, 1 -> {
-                            val isAdminPortal = authTab == 1
-                            val portalCount = if (isAdminPortal) adminAccountCount else empAccountCount
                             Text(
-                                if (isAdminPortal) "Admin Panel Login" else "Employee App Login",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = SlateNavy900
-                            )
-                            Text(
-                                if (isAdminPortal) {
-                                    "Sign in with the Admin / Manager Login ID & Password sent to your WhatsApp."
-                                } else {
-                                    "Sign in with your Employee ID & Password sent to your WhatsApp."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateMuted,
-                                textAlign = TextAlign.Center
-                            )
-
-                            if (portalCount == 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = SapphireSoft,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        when {
-                                            !isPlaceholderConfig && isAdminPortal ->
-                                                "Enter the Admin Login ID & Password sent to your WhatsApp (works across phones when created in Cloud Mode)."
-                                            !isPlaceholderConfig ->
-                                                "Enter the Employee ID & Password sent to your WhatsApp (works across phones when created in Cloud Mode)."
-                                            isAdminPortal ->
-                                                "No Admin IDs found on this device. Open the Cloud tab to enter as Owner and generate Admin Login IDs under Branches & Admin > Access & SOS."
-                                            else ->
-                                                "No Employee IDs found on this device. Open the Cloud tab to enter as Admin and create Employee IDs under Employee Login."
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SapphirePrimary,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
-                                }
-                            } else {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = EmeraldSoft,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        "$portalCount active ${if (isAdminPortal) "Admin/Manager" else "Employee"} account${if (portalCount == 1) "" else "s"} ready for instant sign-in.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = EmeraldSuccess,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = loginIdInput,
-                                onValueChange = { loginIdInput = it.trim().uppercase() },
-                                label = { Text(if (isAdminPortal) "Admin Login ID" else "Employee ID") },
-                                placeholder = { Text(if (isAdminPortal) "e.g. MGR-RAJ402" else "e.g. EMP-RS1042") },
-                                singleLine = true,
-                                leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null) },
-                                modifier = Modifier.fillMaxWidth().testTag("credential_login_id_field")
-                            )
-                            OutlinedTextField(
-                                value = passwordInput,
-                                onValueChange = { passwordInput = it },
-                                label = { Text("Password") },
-                                singleLine = true,
-                                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },
-                                trailingIcon = {
-                                    IconButton(onClick = { showPassword = !showPassword }) {
-                                        Icon(
-                                            if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                            contentDescription = if (showPassword) "Hide password" else "Show password"
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("credential_login_password_field")
-                            )
-
-                            if (!credError.isNullOrBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = CrimsonSoft,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        credError.orEmpty(),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = CrimsonAlert,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
-                                }
-                            }
-
-                            Button(
-                                onClick = {
-                                    val cleanId = loginIdInput.trim()
-                                    val cleanPwd = passwordInput.trim()
-                                    if (cleanId.isEmpty() || cleanPwd.isEmpty()) {
-                                        credError = "Enter both Login ID and Password."
-                                        return@Button
-                                    }
-                                    val localResult = LoginDirectoryCache.authenticate(
-                                        context = context,
-                                        loginId = cleanId,
-                                        rawPassword = cleanPwd,
-                                        isAdminPortal = isAdminPortal
-                                    )
-                                    localResult.onSuccess { identity ->
-                                        credError = null
-                                        passwordInput = ""
-                                        onCredentialLogin(identity)
-                                    }.onFailure { localErr ->
-                                        if (isPlaceholderConfig) {
-                                            credError = localErr.message ?: "Invalid credentials."
-                                        } else {
-                                            credLoading = true
-                                            credError = null
-                                            scope.launch {
-                                                val dbId = context.getString(R.string.firestore_database_id)
-                                                LoginDirectoryCache.authenticateRemote(
-                                                    context = context,
-                                                    databaseId = dbId,
-                                                    loginId = cleanId,
-                                                    rawPassword = cleanPwd,
-                                                    isAdminPortal = isAdminPortal
-                                                ).onSuccess { identity ->
-                                                    credLoading = false
-                                                    credError = null
-                                                    passwordInput = ""
-                                                    onCredentialLogin(identity)
-                                                }.onFailure { remoteErr ->
-                                                    credLoading = false
-                                                    credError = remoteErr.message ?: localErr.message ?: "Invalid credentials."
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                enabled = !credLoading,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isAdminPortal) SlateNavy900 else SapphirePrimary
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("credential_login_submit_button")
-                            ) {
-                                if (credLoading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = Color.White,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Checking Login...")
-                                } else {
-                                    Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        if (isAdminPortal) "Sign In to Admin Panel" else "Sign In as Employee",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                }
-                            }
-
-                            if (savedApkUrl.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = { ExternalActions.openUrl(context, savedApkUrl) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("auth_download_apk_button")
-                                ) {
-                                    Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("Download Latest App (APK)")
-                                }
-                            }
-                        }
-
-                        2 -> {
-                            Text(
-                                stringResource(R.string.auth_headline),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = SlateNavy900
-                            )
-                            Text(
-                                if (isPlaceholderConfig) {
-                                    "This APK build runs in instant on-device mode without Google Cloud setup. Enter below to use all ERP modules, reports, and ID cards."
-                                } else {
-                                    stringResource(R.string.auth_subtitle)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SlateMuted,
-                                textAlign = TextAlign.Center
-                            )
-
-                            if (!errorMessage.isNullOrBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = CrimsonSoft,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            errorMessage.orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = CrimsonAlert
-                                        )
-                                        Button(
-                                            onClick = onContinueOffline,
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = SlateNavy900),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(48.dp)
-                                                .testTag("error_continue_offline_button")
-                                        ) {
-                                            Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(Modifier.width(8.dp))
-                                            Text("Open App Offline (This Device)")
-                                        }
-                                    }
-                                }
-                            } else if (isPlaceholderConfig) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = SapphireSoft,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        "Google Cloud Sync isn't configured in this APK build. Tap below to enter immediately and save data on this device.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SapphirePrimary,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
-                                }
-                            }
-
-                            if (isPlaceholderConfig) {
-                                Button(
-                                    onClick = onContinueOffline,
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("continue_offline_button")
-                                ) {
-                                    Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "Enter App (This Device)",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = startGoogleSignIn,
-                                    enabled = !isLoading,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("google_sign_in_button")
-                                ) {
-                                    Text(
-                                        stringResource(R.string.auth_sign_in_google),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            } else {
-                                Button(
-                                    onClick = startGoogleSignIn,
-                                    enabled = !isLoading,
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("google_sign_in_button")
-                                ) {
-                                    if (isLoading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
-                                            color = Color.White,
-                                            strokeWidth = 2.dp
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Text("Signing in...")
-                                    } else {
-                                        Text(
-                                            stringResource(R.string.auth_sign_in_google),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                        )
-                                    }
-                                }
-
-                                OutlinedButton(
-                                    onClick = onContinueOffline,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("continue_offline_button")
-                                ) {
-                                    Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "Continue Offline (This Device)",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
-
-                            Text(
-                                stringResource(R.string.auth_security_note),
+                                "$portalCount active ${if (isAdminPortal) "Admin/Manager" else "Employee"} account${if (portalCount == 1) "" else "s"} ready on this phone.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SlateMuted,
-                                textAlign = TextAlign.Center
+                                color = EmeraldSuccess,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
+
+                    OutlinedTextField(
+                        value = loginIdInput,
+                        onValueChange = { loginIdInput = it.trim().uppercase() },
+                        label = { Text(if (isAdminPortal) "Admin Login ID" else "Employee ID") },
+                        placeholder = { Text(if (isAdminPortal) "e.g. MGR-RAJ402" else "e.g. EMP-RS1042") },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Outlined.Badge, contentDescription = null) },
+                        modifier = Modifier.fillMaxWidth().testTag("credential_login_id_field")
+                    )
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = { passwordInput = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("credential_login_password_field")
+                    )
+
+                    if (!credError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = CrimsonSoft,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                credError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CrimsonAlert,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            val cleanId = loginIdInput.trim()
+                            val cleanPwd = passwordInput.trim()
+                            if (cleanId.isEmpty() || cleanPwd.isEmpty()) {
+                                credError = "Enter both Login ID and Password."
+                                return@Button
+                            }
+                            errorMessage = null
+                            val localResult = LoginDirectoryCache.authenticate(
+                                context = context,
+                                loginId = cleanId,
+                                rawPassword = cleanPwd,
+                                isAdminPortal = isAdminPortal
+                            )
+                            localResult.onSuccess { identity ->
+                                credError = null
+                                passwordInput = ""
+                                onCredentialLogin(identity)
+                            }.onFailure { localErr ->
+                                if (isPlaceholderConfig) {
+                                    credError = localErr.message ?: "Invalid credentials."
+                                } else {
+                                    credLoading = true
+                                    credError = null
+                                    scope.launch {
+                                        val dbId = context.getString(R.string.firestore_database_id)
+                                        LoginDirectoryCache.authenticateRemote(
+                                            context = context,
+                                            databaseId = dbId,
+                                            loginId = cleanId,
+                                            rawPassword = cleanPwd,
+                                            isAdminPortal = isAdminPortal
+                                        ).onSuccess { identity ->
+                                            credLoading = false
+                                            credError = null
+                                            passwordInput = ""
+                                            onCredentialLogin(identity)
+                                        }.onFailure { remoteErr ->
+                                            credLoading = false
+                                            credError = remoteErr.message ?: localErr.message ?: "Invalid credentials."
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !credLoading && !isLoading,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isAdminPortal) SlateNavy900 else SapphirePrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("credential_login_submit_button")
+                    ) {
+                        if (credLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Verifying Login...")
+                        } else {
+                            Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (isAdminPortal) "Sign In to Admin Panel" else "Sign In as Employee",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+
+                    // Always-visible OR divider + free Google Sign-In
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = BorderHairline)
+                        Text("OR", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = BorderHairline)
+                    }
+
+                    if (!errorMessage.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = CrimsonSoft,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CrimsonAlert,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    } else if (isPlaceholderConfig) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SapphireSoft,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Google Sign-In requires the Google-configured APK build. Ask your Admin for the latest link.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SapphirePrimary,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = startGoogleSignIn,
+                        enabled = !isLoading && !credLoading,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, SapphirePrimary.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("google_sign_in_button")
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = SapphirePrimary,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Signing in with Google...", color = SapphirePrimary)
+                        } else {
+                            Icon(
+                                Icons.Outlined.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = SapphirePrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                stringResource(R.string.auth_sign_in_google),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = SapphirePrimary
+                            )
+                        }
+                    }
+
+                    if (savedApkUrl.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { ExternalActions.openUrl(context, savedApkUrl) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("auth_download_apk_button")
+                        ) {
+                            Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Download Latest App (APK)")
+                        }
+                    }
+
+                    Text(
+                        "Protected access: Sign in with your Google account or authorized ID & Password.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMuted,
+                        textAlign = TextAlign.Center
+                    )
                 }
             }
         }

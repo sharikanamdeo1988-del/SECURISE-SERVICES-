@@ -196,32 +196,32 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
         val key = com.example.util.CredentialManagerUtil.loginDirectoryKey(loginId, isAdminPortal)
         if (key.length < 5) return
         val safeUrl = com.example.util.ExternalActions.sanitizeWebUrl(apkDownloadUrl)
-        runCatching {
-            val ref = db.collection("loginDirectory").document(key)
-            val existing = ref.get().await()
-            val common = mapOf(
-                "ownerUid" to uid,
-                "entityId" to entityId.take(128),
-                "loginId" to loginId.trim().take(60),
-                "displayName" to displayName.trim().take(120).ifBlank { loginId.trim().take(60) },
-                "isAdminPortal" to isAdminPortal,
-                "role" to UserRole.fromRaw(role).name,
-                "permission" to AccessPermission.fromRaw(permission).name,
-                "branchId" to branchId.take(128),
-                "branchName" to branchName.take(120),
-                "orgName" to orgName.trim().take(120).ifBlank { "ShiftGuard ERP" },
-                "apkDownloadUrl" to safeUrl,
-                "passwordHash" to cleanHash,
-                "enabled" to enabled,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (existing.exists()) {
-                if (existing.getString("ownerUid") == uid) {
-                    ref.update(common - "ownerUid").await()
-                }
+        val ref = db.collection("loginDirectory").document(key)
+        val existing = ref.get().await()
+        val common = mapOf(
+            "ownerUid" to uid,
+            "entityId" to entityId.take(128),
+            "loginId" to loginId.trim().take(60),
+            "displayName" to displayName.trim().take(120).ifBlank { loginId.trim().take(60) },
+            "isAdminPortal" to isAdminPortal,
+            "role" to UserRole.fromRaw(role).name,
+            "permission" to AccessPermission.fromRaw(permission).name,
+            "branchId" to branchId.take(128),
+            "branchName" to branchName.take(120),
+            "orgName" to orgName.trim().take(120).ifBlank { "ShiftGuard ERP" },
+            "apkDownloadUrl" to safeUrl,
+            "passwordHash" to cleanHash,
+            "enabled" to enabled,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (existing.exists()) {
+            if (existing.getString("ownerUid") == uid) {
+                ref.update(common - "ownerUid").await()
             } else {
-                ref.set(common + ("createdAt" to FieldValue.serverTimestamp())).await()
+                throw IllegalStateException("Login ID '$loginId' is already in use by another organization. Tap Auto-Generate for a unique ID.")
             }
+        } else {
+            ref.set(common + ("createdAt" to FieldValue.serverTimestamp())).await()
         }
     }
 
@@ -1444,39 +1444,51 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
         employees: List<Employee>,
         roles: List<AccessRole>
     ): Result<Unit> = safeWrite(OperationType.WRITE, "loginDirectory") { uid ->
+        val failures = mutableListOf<String>()
         employees.filter { it.employeeCode.isNotBlank() && it.loginPasswordHash.startsWith("pbkdf2$") }.forEach { e ->
-            upsertLoginDirectoryEntry(
-                uid = uid,
-                entityId = e.id,
-                loginId = e.employeeCode,
-                displayName = e.fullName,
-                isAdminPortal = false,
-                role = UserRole.EMPLOYEE.name,
-                permission = AccessPermission.BRANCH_EDITOR.name,
-                branchId = e.branchId,
-                branchName = e.branchName,
-                orgName = orgName,
-                apkDownloadUrl = apkDownloadUrl,
-                passwordHash = e.loginPasswordHash,
-                enabled = e.loginEnabled && e.active
-            )
+            runCatching {
+                upsertLoginDirectoryEntry(
+                    uid = uid,
+                    entityId = e.id,
+                    loginId = e.employeeCode,
+                    displayName = e.fullName,
+                    isAdminPortal = false,
+                    role = UserRole.EMPLOYEE.name,
+                    permission = AccessPermission.BRANCH_EDITOR.name,
+                    branchId = e.branchId,
+                    branchName = e.branchName,
+                    orgName = orgName,
+                    apkDownloadUrl = apkDownloadUrl,
+                    passwordHash = e.loginPasswordHash,
+                    enabled = e.loginEnabled && e.active
+                )
+            }.onFailure { err ->
+                failures.add("${e.employeeCode}: ${err.message ?: "sync failed"}")
+            }
         }
         roles.filter { it.loginId.isNotBlank() && it.loginPasswordHash.startsWith("pbkdf2$") }.forEach { r ->
-            upsertLoginDirectoryEntry(
-                uid = uid,
-                entityId = r.id,
-                loginId = r.loginId,
-                displayName = r.name,
-                isAdminPortal = true,
-                role = r.role,
-                permission = r.permission,
-                branchId = r.assignedBranchId,
-                branchName = r.assignedBranchName,
-                orgName = orgName,
-                apkDownloadUrl = apkDownloadUrl,
-                passwordHash = r.loginPasswordHash,
-                enabled = r.loginEnabled
-            )
+            runCatching {
+                upsertLoginDirectoryEntry(
+                    uid = uid,
+                    entityId = r.id,
+                    loginId = r.loginId,
+                    displayName = r.name,
+                    isAdminPortal = true,
+                    role = r.role,
+                    permission = r.permission,
+                    branchId = r.assignedBranchId,
+                    branchName = r.assignedBranchName,
+                    orgName = orgName,
+                    apkDownloadUrl = apkDownloadUrl,
+                    passwordHash = r.loginPasswordHash,
+                    enabled = r.loginEnabled
+                )
+            }.onFailure { err ->
+                failures.add("${r.loginId}: ${err.message ?: "sync failed"}")
+            }
+        }
+        if (failures.isNotEmpty()) {
+            throw IllegalStateException("Could not sync ${failures.size} login(s): ${failures.first()}")
         }
     }
 }

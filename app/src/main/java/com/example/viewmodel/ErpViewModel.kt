@@ -162,12 +162,22 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
         }
     }
 
-    fun syncLoginDirectoryToCloud() {
+    fun syncLoginDirectoryToCloud(manual: Boolean = false) {
         val current = orgSettings.value
         val orgName = current?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
         val apkUrl = current?.apkDownloadUrl.orEmpty()
+        val empCount = employees.value.count { it.employeeCode.isNotBlank() && it.loginPasswordHash.startsWith("pbkdf2$") }
+        val roleCount = accessRoles.value.count { it.loginId.isNotBlank() && it.loginPasswordHash.startsWith("pbkdf2$") }
         viewModelScope.launch {
             repo.syncLoginDirectory(orgName, apkUrl, employees.value, accessRoles.value)
+                .onSuccess {
+                    if (manual) {
+                        _message.value = "Synced ${empCount + roleCount} login(s) to Cloud for employee phones."
+                    }
+                }
+                .onFailure { err ->
+                    _message.value = err.message ?: "Cloud login sync failed. Check internet and try again."
+                }
         }
     }
 

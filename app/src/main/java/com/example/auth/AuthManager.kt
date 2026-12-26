@@ -99,12 +99,12 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("Unable to launch Google Sign-In without an active screen. Use Continue Offline below.")
+        onAuthError("Unable to launch Google Sign-In right now. Please reopen the app or use your Employee / Admin ID & Password.")
         return
     }
     val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
     if (clientId.isNullOrBlank() || clientId.startsWith("000000000000-placeholder")) {
-        onAuthError("Google Cloud Sign-In is not configured in this APK build. Tap Continue Offline below to use the full app on this device.")
+        onAuthError("Google Sign-In is not configured in this APK build. Use your Employee ID or Admin Login ID & Password above, or install the Google-configured APK.")
         return
     }
 
@@ -121,7 +121,7 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected Google credential received. You can continue offline on this device.")
+                onAuthError("Unexpected Google credential received. Please try again or use your Employee / Admin ID & Password.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
@@ -133,7 +133,7 @@ fun onGoogleSignInClicked(
             tryGoogleIdFallback(activity, credentialManager, clientId, onAuthSuccess, onAuthError, onAuthCancelled)
         } catch (e: GetCredentialUnsupportedException) {
             Log.e(AUTH_TAG, "Credential Manager unsupported", e)
-            onAuthError("Google Sign-In is unavailable on this device (Credential Manager unsupported). Tap Continue Offline below to use the app.")
+            onAuthError("Google Sign-In is unavailable on this device. Please sign in using your Employee / Admin ID & Password.")
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
             onAuthError(friendlyAuthError(e))
@@ -164,7 +164,7 @@ private suspend fun tryGoogleIdFallback(
             Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
             onAuthSuccess()
         } else {
-            onAuthError("Unexpected Google credential received. Tap Continue Offline below to enter the app.")
+            onAuthError("Unexpected Google credential received. Please try again or use your Employee / Admin ID & Password.")
         }
     } catch (e: GetCredentialCancellationException) {
         Log.w(AUTH_TAG, "Google ID fallback cancelled or dismissed: ${e.message}", e)
@@ -173,7 +173,7 @@ private suspend fun tryGoogleIdFallback(
         throw e
     } catch (e: NoCredentialException) {
         Log.w(AUTH_TAG, "No Google account available for sign-in", e)
-        onAuthError("No Google account is signed in or available on this device. Add a Google account in device Settings, or tap Continue Offline below.")
+        onAuthError("No Google account is signed in on this phone. Add a free Google account in device Settings, or sign in with your Employee / Admin ID & Password.")
     } catch (e: Exception) {
         Log.e(AUTH_TAG, "Google ID fallback failed", e)
         onAuthError(friendlyAuthError(e))
@@ -185,15 +185,15 @@ private fun friendlyAuthError(e: Exception): String {
     val lower = raw.lowercase()
     return when {
         "28444" in lower || "developer console" in lower || "developer_error" in lower || "[10]" in lower ->
-            "Google Sign-In signing key (SHA-1) does not match this APK build. Tap Continue Offline below to use all ERP features on this device immediately."
+            "Google Sign-In signing key (SHA-1) does not match this APK build. Use your Employee / Admin ID & Password above, or register this build's SHA-1 in Firebase Console."
         "12500" in lower || "reauth" in lower || "[16]" in lower ->
-            "Google Play Services could not complete sign-in. Verify your Google account & internet, or tap Continue Offline below."
+            "Google Play Services could not complete sign-in. Check your Google account & internet, or sign in with your Employee / Admin ID & Password."
         "network" in lower || "timeout" in lower || "unable to resolve host" in lower ->
-            "Network error while signing in. Check your internet connection or tap Continue Offline below."
+            "Network error while signing in. Check your internet connection and try again."
         raw.isNotBlank() ->
-            "$raw\nYou can also tap Continue Offline below to enter the app on this device."
+            "$raw\nYou can also sign in with your Employee / Admin ID & Password."
         else ->
-            "Sign-in failed. Please try again or tap Continue Offline below."
+            "Sign-in failed. Please try again or use your Employee / Admin ID & Password."
     }
 }
 

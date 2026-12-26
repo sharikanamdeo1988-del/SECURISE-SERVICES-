@@ -172,16 +172,25 @@ private fun ShiftGuardRoot() {
         context.applicationContext.getSharedPreferences("shiftguard_prefs", Context.MODE_PRIVATE)
     }
     var currentUser by remember { mutableStateOf(runCatching { Firebase.auth.currentUser }.getOrNull()) }
-    var offlineMode by remember { mutableStateOf(prefs.getBoolean("offline_mode_enabled", false)) }
-    var credentialIdentity by remember { mutableStateOf<CachedLoginIdentity?>(null) }
+    var credentialIdentity by remember {
+        mutableStateOf(
+            if (currentUser == null) LoginDirectoryCache.loadActiveSession(context) else null
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        // Remove any legacy unauthenticated offline bypass flag so only Google or ID/Password unlocks the app.
+        if (prefs.getBoolean("offline_mode_enabled", false)) {
+            prefs.edit().putBoolean("offline_mode_enabled", false).apply()
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
             if (auth.currentUser != null) {
-                offlineMode = false
                 credentialIdentity = null
-                prefs.edit().putBoolean("offline_mode_enabled", false).apply()
+                LoginDirectoryCache.clearActiveSession(context)
             }
         }
         val registered = runCatching {
@@ -214,10 +223,11 @@ private fun ShiftGuardRoot() {
                         assignedBranchName = cred.branchName.ifBlank { if (mappedRole == UserRole.SUPER_ADMIN) "All Branches" else "Assigned Site" }
                     ),
                     onExitOffline = {
+                        LoginDirectoryCache.clearActiveSession(context)
                         credentialIdentity = null
-                        if (user == null) offlineMode = false
                     },
                     onSwitchToEmployeeLogin = { identity ->
+                        LoginDirectoryCache.saveActiveSession(context, identity)
                         credentialIdentity = identity
                     }
                 )
@@ -233,26 +243,7 @@ private fun ShiftGuardRoot() {
                     initialRoleOverride = null,
                     onExitOffline = {},
                     onSwitchToEmployeeLogin = { identity ->
-                        offlineMode = false
-                        credentialIdentity = identity
-                    }
-                )
-            }
-        }
-        offlineMode -> {
-            key("offline_local") {
-                ErpAppShell(
-                    sessionKey = "offline_local",
-                    useCloud = false,
-                    userDisplayName = "Device Admin (Offline)",
-                    initialModeOverride = null,
-                    initialRoleOverride = null,
-                    onExitOffline = {
-                        offlineMode = false
-                        prefs.edit().putBoolean("offline_mode_enabled", false).apply()
-                    },
-                    onSwitchToEmployeeLogin = { identity ->
-                        offlineMode = false
+                        LoginDirectoryCache.saveActiveSession(context, identity)
                         credentialIdentity = identity
                     }
                 )
@@ -261,18 +252,12 @@ private fun ShiftGuardRoot() {
         else -> {
             AuthScreen(
                 onAuthSuccess = {
-                    offlineMode = false
+                    LoginDirectoryCache.clearActiveSession(context)
                     credentialIdentity = null
-                    prefs.edit().putBoolean("offline_mode_enabled", false).apply()
                     currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
                 },
-                onContinueOffline = {
-                    credentialIdentity = null
-                    offlineMode = true
-                    prefs.edit().putBoolean("offline_mode_enabled", true).apply()
-                },
                 onCredentialLogin = { identity ->
-                    offlineMode = false
+                    LoginDirectoryCache.saveActiveSession(context, identity)
                     credentialIdentity = identity
                 }
             )
@@ -753,6 +738,7 @@ private fun ErpAppShell(
                         designations = designations,
                         employees = fEmployees,
                         onSaveApkUrl = vm::saveApkDownloadUrl,
+                        onSyncToCloud = { vm.syncLoginDirectoryToCloud(manual = true) },
                         onCreateEmployee = createEmployeeAndCache,
                         onUpdateCredentials = updateEmployeeCredsAndCache,
                         onSwitchToEmployeeLogin = onSwitchToEmployeeLogin,
