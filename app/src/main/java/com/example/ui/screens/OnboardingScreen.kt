@@ -81,6 +81,7 @@ import com.example.util.IdCardGenerator
 fun OnboardingScreen(
     orgName: String,
     emergencyPhone: String,
+    apkDownloadUrl: String = "",
     activeRole: ActiveSessionRole,
     branches: List<Branch>,
     employees: List<Employee>,
@@ -483,10 +484,12 @@ fun OnboardingScreen(
             initialPhone = matchedEmp?.phone?.ifBlank { rec.phone } ?: rec.phone,
             initialEnabled = matchedEmp?.loginEnabled ?: true,
             hasExistingPassword = matchedEmp?.loginPasswordHash?.isNotBlank() == true,
+            initialApkUrl = apkDownloadUrl,
             onGenerateId = { CredentialManagerUtil.generateEmployeeId(rec.fullName, employees.size + 1) },
             onDismiss = { credentialRecord = null },
-            onSave = { newId, newPhone, rawPwd, pwdHash, enabled, sendWa ->
+            onSave = { newId, newPhone, rawPwd, pwdHash, enabled, sendWa, updatedApkUrl ->
                 credentialRecord = null
+                val finalApk = updatedApkUrl.ifBlank { apkDownloadUrl }
                 if (matchedEmp != null) {
                     onUpdateEmployeeCredentials(matchedEmp, newId, newPhone, pwdHash, enabled)
                 } else {
@@ -517,7 +520,8 @@ fun OnboardingScreen(
                         rawPassword = rawPwd,
                         phone = newPhone,
                         branchName = rec.branchName,
-                        designation = rec.designation
+                        designation = rec.designation,
+                        apkDownloadUrl = finalApk
                     )
                 }
             }

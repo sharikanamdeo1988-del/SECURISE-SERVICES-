@@ -154,6 +154,7 @@ data class OrgSettings(
     val orgName: String = "ShiftGuard ERP",
     val emergencyPhone: String = "",
     val emergencyLabel: String = "Control Room Helpline",
+    val apkDownloadUrl: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

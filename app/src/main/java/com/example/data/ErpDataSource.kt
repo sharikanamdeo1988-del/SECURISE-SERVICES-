@@ -29,7 +29,7 @@ interface ErpDataSource {
     fun observeRegularizations(): Flow<List<AttendanceRegularization>>
     fun observeLeaveRequests(): Flow<List<LeaveRequest>>
 
-    suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit>
+    suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String, apkDownloadUrl: String = ""): Result<Unit>
     suspend fun addDepartment(d: Department): Result<Unit>
     suspend fun deleteDepartment(id: String): Result<Unit>
     suspend fun addDesignation(d: Designation): Result<Unit>
@@ -171,5 +171,11 @@ interface ErpDataSource {
         note: String = ""
     ): Result<Unit>
     suspend fun deleteLeaveRequest(id: String): Result<Unit>
+    suspend fun syncLoginDirectory(
+        orgName: String,
+        apkDownloadUrl: String,
+        employees: List<Employee>,
+        roles: List<AccessRole>
+    ): Result<Unit>
     suspend fun seedStarterSetup(): Result<Unit>
 }

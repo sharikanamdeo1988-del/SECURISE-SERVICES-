@@ -30,14 +30,20 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Login
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,10 +95,12 @@ import com.example.ui.theme.SapphireSoft
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SlateNavy900
 import com.example.ui.theme.SurfaceWhite
+import com.example.R
 import com.example.util.CachedLoginIdentity
 import com.example.util.CredentialManagerUtil
 import com.example.util.ExternalActions
 import com.example.util.LoginDirectoryCache
+import kotlinx.coroutines.launch
 
 private data class IssuedCredentialBanner(
     val fullName: String,
@@ -99,7 +108,8 @@ private data class IssuedCredentialBanner(
     val phone: String,
     val branchName: String,
     val designation: String,
-    val oneTimePassword: String
+    val oneTimePassword: String,
+    val apkUrl: String = ""
 )
 
 private enum class LoginFilter(val label: String) {
@@ -109,11 +119,14 @@ private enum class LoginFilter(val label: String) {
 @Composable
 fun EmployeeLoginsScreen(
     orgName: String,
+    useCloud: Boolean,
+    apkDownloadUrl: String,
     activeRole: ActiveSessionRole,
     branches: List<Branch>,
     departments: List<Department>,
     designations: List<Designation>,
     employees: List<Employee>,
+    onSaveApkUrl: (String) -> Unit,
     onCreateEmployee: (Employee) -> Unit,
     onUpdateCredentials: (Employee, String, String, String?, Boolean) -> Unit,
     onSwitchToEmployeeLogin: (CachedLoginIdentity) -> Unit,
@@ -122,6 +135,7 @@ fun EmployeeLoginsScreen(
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(LoginFilter.ALL) }
+    var apkLinkInput by remember(apkDownloadUrl) { mutableStateOf(apkDownloadUrl) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingEmployee by remember { mutableStateOf<Employee?>(null) }
     var showTestDialog by remember { mutableStateOf(false) }
@@ -164,6 +178,82 @@ fun EmployeeLoginsScreen(
             }
         }
 
+        // APK Download Link & Cloud Login Sync Status Card
+        item {
+            ErpCard(
+                containerColor = if (useCloud) SapphireSoft else AmberSoft,
+                borderColor = (if (useCloud) SapphirePrimary else AmberWarning).copy(alpha = 0.25f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        if (useCloud) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
+                        contentDescription = null,
+                        tint = if (useCloud) EmeraldSuccess else AmberWarning,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        if (useCloud) {
+                            "Cloud Sync On: employees can log in from their own phones."
+                        } else {
+                            "Offline Mode: logins work on this phone only — sign in with Google Cloud for other phones."
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = SlateNavy900
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = apkLinkInput,
+                    onValueChange = { apkLinkInput = it },
+                    label = { Text("APK Download Link (sent in WhatsApp)") },
+                    placeholder = { Text("https://.../ShiftGuard-ERP.apk") },
+                    leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth().testTag("employee_logins_apk_link_input")
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val raw = apkLinkInput.trim()
+                            val safe = ExternalActions.sanitizeWebUrl(raw)
+                            if (raw.isNotEmpty() && safe.isEmpty()) {
+                                onShowMessage("Enter a valid https:// APK download link.")
+                            } else {
+                                onSaveApkUrl(safe)
+                                apkLinkInput = safe
+                                LoginDirectoryCache.saveApkDownloadUrl(context, safe)
+                            }
+                        },
+                        enabled = activeRole.canAddOrEdit,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("save_apk_link_button")
+                    ) {
+                        Text("Save Link", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            ExternalActions.shareInstalledApk(context)
+                                .onFailure { onShowMessage("APK file share unavailable: ${it.localizedMessage}") }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1.1f).height(48.dp).testTag("employee_logins_share_apk_button")
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = "Share APK File", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share APK", maxLines = 1)
+                    }
+                }
+            }
+        }
+
         // Primary Actions: Create Employee Login & Test Employee Login
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -196,6 +286,7 @@ fun EmployeeLoginsScreen(
 
         // One-time banner after creating / resetting credentials (held in RAM only)
         lastIssued?.let { issued ->
+            val effectiveBannerApk = issued.apkUrl.ifBlank { apkDownloadUrl }
             item {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -228,7 +319,14 @@ fun EmployeeLoginsScreen(
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text("Employee ID: ${issued.employeeId}", style = MonoCodeStyle, color = SlateNavy900)
                                 Text("Password: ${issued.oneTimePassword}", style = MonoCodeStyle, color = SapphirePrimary)
-                                Text("Use this exact ID & Password in the Employee login tab.", style = MaterialTheme.typography.labelSmall, color = SlateMuted)
+                                Text(
+                                    if (effectiveBannerApk.isNotBlank()) "APK Link included: $effectiveBannerApk"
+                                    else "No APK link saved yet — tap Share APK below or paste a link above.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (effectiveBannerApk.isNotBlank()) EmeraldSuccess else SlateMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -242,12 +340,13 @@ fun EmployeeLoginsScreen(
                                         rawPassword = issued.oneTimePassword,
                                         phone = issued.phone,
                                         branchName = issued.branchName,
-                                        designation = issued.designation
+                                        designation = issued.designation,
+                                        apkDownloadUrl = effectiveBannerApk
                                     )
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("banner_resend_wa_button")
+                                modifier = Modifier.weight(1.2f).height(48.dp).testTag("banner_resend_wa_button")
                             ) {
                                 Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -255,13 +354,46 @@ fun EmployeeLoginsScreen(
                             }
                             OutlinedButton(
                                 onClick = {
+                                    ExternalActions.shareInstalledApk(context)
+                                        .onFailure { onShowMessage("APK file share unavailable: ${it.localizedMessage}") }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("banner_share_apk_button")
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Share APK", maxLines = 1)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    val copyText = buildString {
+                                        appendLine("$orgName — Employee Login")
+                                        appendLine("Employee ID: ${issued.employeeId}")
+                                        appendLine("Password: ${issued.oneTimePassword}")
+                                        if (effectiveBannerApk.isNotBlank()) appendLine("Download APK: $effectiveBannerApk")
+                                        appendLine("Open app -> Employee tab -> Enter ID & Password.")
+                                    }
+                                    ExternalActions.copyToClipboard(context, "Employee Login", copyText)
+                                    onShowMessage("Login details copied to clipboard.")
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("banner_copy_creds_button")
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copy", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
                                     testPrefillId = issued.employeeId
                                     showTestDialog = true
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.height(48.dp).testTag("banner_test_login_button")
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("banner_test_login_button")
                             ) {
-                                Text("Try Login")
+                                Text("Try Login", maxLines = 1)
                             }
                         }
                     }
@@ -412,9 +544,15 @@ fun EmployeeLoginsScreen(
             departments = departments,
             designations = designations,
             sequenceHint = employees.size + 1,
+            initialApkUrl = apkDownloadUrl,
             onDismiss = { showCreateDialog = false },
-            onSave = { emp, rawPassword, sendWa ->
+            onSave = { emp, rawPassword, safeApkUrl, sendWa ->
                 showCreateDialog = false
+                if (safeApkUrl != apkDownloadUrl && safeApkUrl.isNotBlank()) {
+                    onSaveApkUrl(safeApkUrl)
+                    LoginDirectoryCache.saveApkDownloadUrl(context, safeApkUrl)
+                }
+                val finalApk = safeApkUrl.ifBlank { apkDownloadUrl }
                 onCreateEmployee(emp)
                 lastIssued = IssuedCredentialBanner(
                     fullName = emp.fullName,
@@ -422,7 +560,8 @@ fun EmployeeLoginsScreen(
                     phone = emp.phone,
                     branchName = emp.branchName,
                     designation = emp.designation,
-                    oneTimePassword = rawPassword
+                    oneTimePassword = rawPassword,
+                    apkUrl = finalApk
                 )
                 if (sendWa) {
                     ExternalActions.sendEmployeeCredentialsViaWhatsApp(
@@ -433,7 +572,8 @@ fun EmployeeLoginsScreen(
                         rawPassword = rawPassword,
                         phone = emp.phone,
                         branchName = emp.branchName,
-                        designation = emp.designation
+                        designation = emp.designation,
+                        apkDownloadUrl = finalApk
                     )
                 } else {
                     onShowMessage("Employee Login created: ${emp.employeeCode}")
@@ -452,10 +592,16 @@ fun EmployeeLoginsScreen(
             initialPhone = emp.phone,
             initialEnabled = emp.loginEnabled,
             hasExistingPassword = emp.loginPasswordHash.isNotBlank(),
+            initialApkUrl = apkDownloadUrl,
             onGenerateId = { CredentialManagerUtil.generateEmployeeId(emp.fullName, employees.size + 1) },
             onDismiss = { editingEmployee = null },
-            onSave = { newId, newPhone, rawPwd, pwdHash, enabled, sendWa ->
+            onSave = { newId, newPhone, rawPwd, pwdHash, enabled, sendWa, updatedApkUrl ->
                 editingEmployee = null
+                if (updatedApkUrl != apkDownloadUrl && updatedApkUrl.isNotBlank()) {
+                    onSaveApkUrl(updatedApkUrl)
+                    LoginDirectoryCache.saveApkDownloadUrl(context, updatedApkUrl)
+                }
+                val finalApk = updatedApkUrl.ifBlank { apkDownloadUrl }
                 onUpdateCredentials(emp, newId, newPhone, pwdHash, enabled)
                 if (!rawPwd.isNullOrBlank()) {
                     lastIssued = IssuedCredentialBanner(
@@ -464,7 +610,8 @@ fun EmployeeLoginsScreen(
                         phone = newPhone,
                         branchName = emp.branchName,
                         designation = emp.designation,
-                        oneTimePassword = rawPwd
+                        oneTimePassword = rawPwd,
+                        apkUrl = finalApk
                     )
                 }
                 if (sendWa && !rawPwd.isNullOrBlank()) {
@@ -476,7 +623,8 @@ fun EmployeeLoginsScreen(
                         rawPassword = rawPwd,
                         phone = newPhone,
                         branchName = emp.branchName,
-                        designation = emp.designation
+                        designation = emp.designation,
+                        apkDownloadUrl = finalApk
                     )
                 }
             }
@@ -486,6 +634,7 @@ fun EmployeeLoginsScreen(
     if (showTestDialog) {
         TestEmployeeLoginDialog(
             initialEmployeeId = testPrefillId,
+            useCloud = useCloud,
             onDismiss = { showTestDialog = false },
             onVerified = { identity ->
                 showTestDialog = false
@@ -511,8 +660,9 @@ private fun CreateEmployeeLoginDialog(
     departments: List<Department>,
     designations: List<Designation>,
     sequenceHint: Int,
+    initialApkUrl: String,
     onDismiss: () -> Unit,
-    onSave: (Employee, String, Boolean) -> Unit
+    onSave: (Employee, String, String, Boolean) -> Unit
 ) {
     var fullName by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -521,6 +671,7 @@ private fun CreateEmployeeLoginDialog(
     var selectedDesig by remember(designations) { mutableStateOf(designations.firstOrNull()?.name.orEmpty()) }
     var employeeId by remember { mutableStateOf(CredentialManagerUtil.generateEmployeeId("EMP", sequenceHint)) }
     var password by remember { mutableStateOf(CredentialManagerUtil.generateStrongPassword(8)) }
+    var apkUrl by remember { mutableStateOf(initialApkUrl) }
     var showPassword by remember { mutableStateOf(true) }
     var loginEnabled by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf("") }
@@ -612,6 +763,16 @@ private fun CreateEmployeeLoginDialog(
                         Icon(Icons.Outlined.Autorenew, contentDescription = "Auto-generate Password", modifier = Modifier.size(18.dp))
                     }
                 }
+                OutlinedTextField(
+                    value = apkUrl,
+                    onValueChange = { apkUrl = it },
+                    label = { Text("APK Download Link (optional)") },
+                    placeholder = { Text("https://.../ShiftGuard-ERP.apk") },
+                    leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth().testTag("new_emp_login_apk_url")
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -629,11 +790,14 @@ private fun CreateEmployeeLoginDialog(
                         val cleanPhone = phone.trim()
                         val cleanId = employeeId.trim().uppercase()
                         val cleanPwd = password.trim()
+                        val rawApk = apkUrl.trim()
+                        val safeApk = ExternalActions.sanitizeWebUrl(rawApk)
                         when {
                             cleanName.isEmpty() -> error = "Enter employee name."
                             cleanPhone.isEmpty() -> error = "Enter mobile number for WhatsApp."
                             cleanId.isEmpty() -> error = "Employee ID is required."
                             cleanPwd.length < 6 -> error = "Password must be at least 6 characters."
+                            rawApk.isNotEmpty() && safeApk.isEmpty() -> error = "Enter a valid https:// APK download link."
                             else -> {
                                 error = ""
                                 onSave(
@@ -652,6 +816,7 @@ private fun CreateEmployeeLoginDialog(
                                         passwordUpdatedAtMs = System.currentTimeMillis()
                                     ),
                                     cleanPwd,
+                                    safeApk,
                                     true
                                 )
                             }
@@ -673,10 +838,13 @@ private fun CreateEmployeeLoginDialog(
                     val cleanName = fullName.trim()
                     val cleanId = employeeId.trim().uppercase()
                     val cleanPwd = password.trim()
+                    val rawApk = apkUrl.trim()
+                    val safeApk = ExternalActions.sanitizeWebUrl(rawApk)
                     when {
                         cleanName.isEmpty() -> error = "Enter employee name."
                         cleanId.isEmpty() -> error = "Employee ID is required."
                         cleanPwd.length < 6 -> error = "Password must be at least 6 characters."
+                        rawApk.isNotEmpty() && safeApk.isEmpty() -> error = "Enter a valid https:// APK download link."
                         else -> {
                             error = ""
                             onSave(
@@ -695,6 +863,7 @@ private fun CreateEmployeeLoginDialog(
                                     passwordUpdatedAtMs = System.currentTimeMillis()
                                 ),
                                 cleanPwd,
+                                safeApk,
                                 false
                             )
                         }
@@ -712,13 +881,16 @@ private fun CreateEmployeeLoginDialog(
 @Composable
 private fun TestEmployeeLoginDialog(
     initialEmployeeId: String,
+    useCloud: Boolean,
     onDismiss: () -> Unit,
     onVerified: (CachedLoginIdentity) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var idInput by remember { mutableStateOf(initialEmployeeId) }
     var pwdInput by remember { mutableStateOf("") }
     var showPwd by remember { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
 
     AlertDialog(
@@ -768,19 +940,45 @@ private fun TestEmployeeLoginDialog(
         },
         confirmButton = {
             Button(
+                enabled = !checking,
                 onClick = {
-                    LoginDirectoryCache.authenticate(context, idInput, pwdInput, isAdminPortal = false)
-                        .onSuccess { identity ->
+                    val localRes = LoginDirectoryCache.authenticate(context, idInput, pwdInput, isAdminPortal = false)
+                    localRes.onSuccess { identity ->
+                        error = ""
+                        onVerified(identity)
+                    }.onFailure { localErr ->
+                        if (!useCloud) {
+                            error = localErr.message ?: "Invalid Employee ID or Password."
+                        } else {
+                            checking = true
                             error = ""
-                            onVerified(identity)
+                            scope.launch {
+                                val dbId = context.getString(R.string.firestore_database_id)
+                                LoginDirectoryCache.authenticateRemote(
+                                    context = context,
+                                    databaseId = dbId,
+                                    loginId = idInput,
+                                    rawPassword = pwdInput,
+                                    isAdminPortal = false
+                                ).onSuccess { identity ->
+                                    checking = false
+                                    error = ""
+                                    onVerified(identity)
+                                }.onFailure { remoteErr ->
+                                    checking = false
+                                    error = remoteErr.message ?: localErr.message ?: "Invalid Employee ID or Password."
+                                }
+                            }
                         }
-                        .onFailure { err ->
-                            error = err.message ?: "Invalid Employee ID or Password."
-                        }
+                    }
                 },
                 modifier = Modifier.testTag("test_login_verify_button")
             ) {
-                Text("Verify & Login")
+                if (checking) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(if (checking) "Checking..." else "Verify & Login")
             }
         },
         dismissButton = {

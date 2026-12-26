@@ -139,35 +139,110 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
         }
 
     // --- Org Settings ---
-    override suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit> =
-        safeWrite(OperationType.WRITE, "settings/org") { uid ->
-            val ref = userCol(uid, "settings").document("org")
+    override suspend fun saveOrgSettings(
+        orgName: String,
+        emergencyPhone: String,
+        emergencyLabel: String,
+        apkDownloadUrl: String
+    ): Result<Unit> = safeWrite(OperationType.WRITE, "settings/org") { uid ->
+        val ref = userCol(uid, "settings").document("org")
+        val existing = ref.get().await()
+        val cleanOrg = orgName.trim().take(120).ifBlank { "ShiftGuard ERP" }
+        val cleanPhone = emergencyPhone.trim().take(30)
+        val cleanLabel = emergencyLabel.trim().take(80).ifBlank { "Control Room Helpline" }
+        val cleanUrl = com.example.util.ExternalActions.sanitizeWebUrl(apkDownloadUrl)
+        require(cleanPhone.length >= 3) { "Enter a valid emergency contact number." }
+        if (existing.exists()) {
+            ref.update(
+                mapOf(
+                    "orgName" to cleanOrg,
+                    "emergencyPhone" to cleanPhone,
+                    "emergencyLabel" to cleanLabel,
+                    "apkDownloadUrl" to cleanUrl,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            ref.set(
+                mapOf(
+                    "orgName" to cleanOrg,
+                    "emergencyPhone" to cleanPhone,
+                    "emergencyLabel" to cleanLabel,
+                    "apkDownloadUrl" to cleanUrl,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    private suspend fun upsertLoginDirectoryEntry(
+        uid: String,
+        entityId: String,
+        loginId: String,
+        displayName: String,
+        isAdminPortal: Boolean,
+        role: String,
+        permission: String,
+        branchId: String,
+        branchName: String,
+        orgName: String,
+        apkDownloadUrl: String,
+        passwordHash: String,
+        enabled: Boolean
+    ) {
+        val cleanHash = passwordHash.trim().take(200)
+        if (!cleanHash.startsWith("pbkdf2$")) return
+        val key = com.example.util.CredentialManagerUtil.loginDirectoryKey(loginId, isAdminPortal)
+        if (key.length < 5) return
+        val safeUrl = com.example.util.ExternalActions.sanitizeWebUrl(apkDownloadUrl)
+        runCatching {
+            val ref = db.collection("loginDirectory").document(key)
             val existing = ref.get().await()
-            val cleanOrg = orgName.trim().take(120).ifBlank { "ShiftGuard ERP" }
-            val cleanPhone = emergencyPhone.trim().take(30)
-            val cleanLabel = emergencyLabel.trim().take(80).ifBlank { "Control Room Helpline" }
-            require(cleanPhone.length >= 3) { "Enter a valid emergency contact number." }
+            val common = mapOf(
+                "ownerUid" to uid,
+                "entityId" to entityId.take(128),
+                "loginId" to loginId.trim().take(60),
+                "displayName" to displayName.trim().take(120).ifBlank { loginId.trim().take(60) },
+                "isAdminPortal" to isAdminPortal,
+                "role" to UserRole.fromRaw(role).name,
+                "permission" to AccessPermission.fromRaw(permission).name,
+                "branchId" to branchId.take(128),
+                "branchName" to branchName.take(120),
+                "orgName" to orgName.trim().take(120).ifBlank { "ShiftGuard ERP" },
+                "apkDownloadUrl" to safeUrl,
+                "passwordHash" to cleanHash,
+                "enabled" to enabled,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
             if (existing.exists()) {
-                ref.update(
-                    mapOf(
-                        "orgName" to cleanOrg,
-                        "emergencyPhone" to cleanPhone,
-                        "emergencyLabel" to cleanLabel,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                if (existing.getString("ownerUid") == uid) {
+                    ref.update(common - "ownerUid").await()
+                }
             } else {
-                ref.set(
-                    mapOf(
-                        "orgName" to cleanOrg,
-                        "emergencyPhone" to cleanPhone,
-                        "emergencyLabel" to cleanLabel,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                ref.set(common + ("createdAt" to FieldValue.serverTimestamp())).await()
             }
         }
+    }
+
+    private suspend fun deleteLoginDirectoryEntry(uid: String, loginId: String, isAdminPortal: Boolean) {
+        val key = com.example.util.CredentialManagerUtil.loginDirectoryKey(loginId, isAdminPortal)
+        if (key.length < 5) return
+        runCatching {
+            val ref = db.collection("loginDirectory").document(key)
+            val snap = ref.get().await()
+            if (snap.exists() && snap.getString("ownerUid") == uid) {
+                ref.delete().await()
+            }
+        }
+    }
+
+    private suspend fun loadOrgSummary(uid: String): Pair<String, String> = runCatching {
+        val snap = userCol(uid, "settings").document("org").get().await()
+        val org = snap.getString("orgName")?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
+        val apk = snap.getString("apkDownloadUrl").orEmpty()
+        org to apk
+    }.getOrDefault("ShiftGuard ERP" to "")
 
     // --- Departments & Designations ---
     override suspend fun addDepartment(d: Department): Result<Unit> = safeWrite(OperationType.CREATE, "departments") { uid ->
@@ -223,7 +298,10 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
     // --- Access Roles ---
     override suspend fun addAccessRole(r: AccessRole): Result<Unit> = safeWrite(OperationType.CREATE, "accessRoles") { uid ->
         require(r.name.isNotBlank()) { "Name is required." }
-        userCol(uid, "accessRoles").document().set(
+        val docRef = userCol(uid, "accessRoles").document()
+        val cleanLoginId = r.loginId.trim().take(60)
+        val cleanHash = r.loginPasswordHash.take(200)
+        docRef.set(
             mapOf(
                 "name" to r.name.trim().take(120),
                 "email" to r.email.trim().take(160),
@@ -232,24 +310,45 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 "permission" to AccessPermission.fromRaw(r.permission).name,
                 "assignedBranchId" to r.assignedBranchId.take(128),
                 "assignedBranchName" to r.assignedBranchName.take(120),
-                "loginId" to r.loginId.trim().take(60),
-                "loginPasswordHash" to r.loginPasswordHash.take(200),
+                "loginId" to cleanLoginId,
+                "loginPasswordHash" to cleanHash,
                 "loginEnabled" to r.loginEnabled,
                 "passwordUpdatedAtMs" to r.passwordUpdatedAtMs,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+        if (cleanLoginId.isNotBlank() && cleanHash.startsWith("pbkdf2$")) {
+            val (org, apk) = loadOrgSummary(uid)
+            upsertLoginDirectoryEntry(
+                uid, docRef.id, cleanLoginId, r.name, true, r.role, r.permission,
+                r.assignedBranchId, r.assignedBranchName, org, apk, cleanHash, r.loginEnabled
+            )
+        }
     }
 
     override suspend fun updateAccessRolePermission(id: String, permission: AccessPermission): Result<Unit> =
         safeWrite(OperationType.UPDATE, "accessRoles/$id") { uid ->
-            userCol(uid, "accessRoles").document(id).update(
+            val ref = userCol(uid, "accessRoles").document(id)
+            ref.update(
                 mapOf(
                     "permission" to permission.name,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            val snap = runCatching { ref.get().await() }.getOrNull()
+            val loginId = snap?.getString("loginId").orEmpty()
+            val hash = snap?.getString("loginPasswordHash").orEmpty()
+            if (snap != null && loginId.isNotBlank() && hash.startsWith("pbkdf2$")) {
+                val (org, apk) = loadOrgSummary(uid)
+                upsertLoginDirectoryEntry(
+                    uid, id, loginId, snap.getString("name").orEmpty(), true,
+                    snap.getString("role").orEmpty(), permission.name,
+                    snap.getString("assignedBranchId").orEmpty(),
+                    snap.getString("assignedBranchName").orEmpty(),
+                    org, apk, hash, snap.getBoolean("loginEnabled") ?: true
+                )
+            }
         }
 
     override suspend fun updateAccessRoleCredentials(
@@ -260,8 +359,12 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
         loginEnabled: Boolean
     ): Result<Unit> = safeWrite(OperationType.UPDATE, "accessRoles/$id") { uid ->
         require(loginId.isNotBlank()) { "Login ID is required." }
+        val ref = userCol(uid, "accessRoles").document(id)
+        val prev = runCatching { ref.get().await() }.getOrNull()
+        val oldLoginId = prev?.getString("loginId").orEmpty()
+        val cleanLoginId = loginId.trim().take(60)
         val updates = mutableMapOf<String, Any>(
-            "loginId" to loginId.trim().take(60),
+            "loginId" to cleanLoginId,
             "phone" to phone.trim().take(30),
             "loginEnabled" to loginEnabled,
             "updatedAt" to FieldValue.serverTimestamp()
@@ -270,17 +373,41 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
             updates["loginPasswordHash"] = passwordHash.take(200)
             updates["passwordUpdatedAtMs"] = System.currentTimeMillis()
         }
-        userCol(uid, "accessRoles").document(id).update(updates).await()
+        ref.update(updates).await()
+        if (oldLoginId.isNotBlank() && !oldLoginId.equals(cleanLoginId, ignoreCase = true)) {
+            deleteLoginDirectoryEntry(uid, oldLoginId, isAdminPortal = true)
+        }
+        val finalHash = passwordHash?.takeIf { it.isNotBlank() } ?: prev?.getString("loginPasswordHash").orEmpty()
+        if (prev != null && finalHash.startsWith("pbkdf2$")) {
+            val (org, apk) = loadOrgSummary(uid)
+            upsertLoginDirectoryEntry(
+                uid, id, cleanLoginId, prev.getString("name").orEmpty(), true,
+                prev.getString("role").orEmpty(), prev.getString("permission").orEmpty(),
+                prev.getString("assignedBranchId").orEmpty(),
+                prev.getString("assignedBranchName").orEmpty(),
+                org, apk, finalHash, loginEnabled
+            )
+        }
     }
 
-    override suspend fun deleteAccessRole(id: String) = deleteDoc("accessRoles", id)
+    override suspend fun deleteAccessRole(id: String): Result<Unit> =
+        safeWrite(OperationType.DELETE, "accessRoles/$id") { uid ->
+            val ref = userCol(uid, "accessRoles").document(id)
+            val prev = runCatching { ref.get().await() }.getOrNull()
+            val oldLoginId = prev?.getString("loginId").orEmpty()
+            ref.delete().await()
+            if (oldLoginId.isNotBlank()) deleteLoginDirectoryEntry(uid, oldLoginId, isAdminPortal = true)
+        }
 
     // --- Employees ---
     override suspend fun addEmployee(e: Employee): Result<Unit> = safeWrite(OperationType.CREATE, "employees") { uid ->
         require(e.fullName.isNotBlank()) { "Employee name is required." }
-        userCol(uid, "employees").document().set(
+        val docRef = userCol(uid, "employees").document()
+        val cleanCode = e.employeeCode.trim().take(40).ifBlank { "EMP-${System.currentTimeMillis() % 10000}" }
+        val cleanHash = e.loginPasswordHash.take(200)
+        docRef.set(
             mapOf(
-                "employeeCode" to e.employeeCode.trim().take(40).ifBlank { "EMP-${System.currentTimeMillis() % 10000}" },
+                "employeeCode" to cleanCode,
                 "fullName" to e.fullName.trim().take(120),
                 "departmentName" to e.departmentName.trim().take(100),
                 "designation" to e.designation.trim().take(100).ifBlank { "Staff" },
@@ -291,13 +418,21 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 "shiftId" to e.shiftId.take(128),
                 "shiftName" to e.shiftName.take(100),
                 "active" to e.active,
-                "loginPasswordHash" to e.loginPasswordHash.take(200),
+                "loginPasswordHash" to cleanHash,
                 "loginEnabled" to e.loginEnabled,
                 "passwordUpdatedAtMs" to e.passwordUpdatedAtMs,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+        if (cleanHash.startsWith("pbkdf2$")) {
+            val (org, apk) = loadOrgSummary(uid)
+            upsertLoginDirectoryEntry(
+                uid, docRef.id, cleanCode, e.fullName, false,
+                UserRole.EMPLOYEE.name, AccessPermission.BRANCH_EDITOR.name,
+                e.branchId, e.branchName, org, apk, cleanHash, e.loginEnabled && e.active
+            )
+        }
     }
 
     override suspend fun updateEmployeeCredentials(
@@ -308,8 +443,12 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
         loginEnabled: Boolean
     ): Result<Unit> = safeWrite(OperationType.UPDATE, "employees/$id") { uid ->
         require(employeeCode.isNotBlank()) { "Employee ID is required." }
+        val ref = userCol(uid, "employees").document(id)
+        val prev = runCatching { ref.get().await() }.getOrNull()
+        val oldCode = prev?.getString("employeeCode").orEmpty()
+        val cleanCode = employeeCode.trim().take(40)
         val updates = mutableMapOf<String, Any>(
-            "employeeCode" to employeeCode.trim().take(40),
+            "employeeCode" to cleanCode,
             "phone" to phone.trim().take(30),
             "loginEnabled" to loginEnabled,
             "updatedAt" to FieldValue.serverTimestamp()
@@ -318,10 +457,31 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
             updates["loginPasswordHash"] = passwordHash.take(200)
             updates["passwordUpdatedAtMs"] = System.currentTimeMillis()
         }
-        userCol(uid, "employees").document(id).update(updates).await()
+        ref.update(updates).await()
+        if (oldCode.isNotBlank() && !oldCode.equals(cleanCode, ignoreCase = true)) {
+            deleteLoginDirectoryEntry(uid, oldCode, isAdminPortal = false)
+        }
+        val finalHash = passwordHash?.takeIf { it.isNotBlank() } ?: prev?.getString("loginPasswordHash").orEmpty()
+        if (prev != null && finalHash.startsWith("pbkdf2$")) {
+            val (org, apk) = loadOrgSummary(uid)
+            val isActive = prev.getBoolean("active") ?: true
+            upsertLoginDirectoryEntry(
+                uid, id, cleanCode, prev.getString("fullName").orEmpty(), false,
+                UserRole.EMPLOYEE.name, AccessPermission.BRANCH_EDITOR.name,
+                prev.getString("branchId").orEmpty(), prev.getString("branchName").orEmpty(),
+                org, apk, finalHash, loginEnabled && isActive
+            )
+        }
     }
 
-    override suspend fun deleteEmployee(id: String) = deleteDoc("employees", id)
+    override suspend fun deleteEmployee(id: String): Result<Unit> =
+        safeWrite(OperationType.DELETE, "employees/$id") { uid ->
+            val ref = userCol(uid, "employees").document(id)
+            val prev = runCatching { ref.get().await() }.getOrNull()
+            val oldCode = prev?.getString("employeeCode").orEmpty()
+            ref.delete().await()
+            if (oldCode.isNotBlank()) deleteLoginDirectoryEntry(uid, oldCode, isAdminPortal = false)
+        }
 
     // --- Shifts ---
     override suspend fun addShift(s: WorkShift): Result<Unit> = safeWrite(OperationType.CREATE, "shifts") { uid ->
@@ -1276,6 +1436,48 @@ class ErpRepository(private val db: FirebaseFirestore) : ErpDataSource {
                 "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+    }
+
+    override suspend fun syncLoginDirectory(
+        orgName: String,
+        apkDownloadUrl: String,
+        employees: List<Employee>,
+        roles: List<AccessRole>
+    ): Result<Unit> = safeWrite(OperationType.WRITE, "loginDirectory") { uid ->
+        employees.filter { it.employeeCode.isNotBlank() && it.loginPasswordHash.startsWith("pbkdf2$") }.forEach { e ->
+            upsertLoginDirectoryEntry(
+                uid = uid,
+                entityId = e.id,
+                loginId = e.employeeCode,
+                displayName = e.fullName,
+                isAdminPortal = false,
+                role = UserRole.EMPLOYEE.name,
+                permission = AccessPermission.BRANCH_EDITOR.name,
+                branchId = e.branchId,
+                branchName = e.branchName,
+                orgName = orgName,
+                apkDownloadUrl = apkDownloadUrl,
+                passwordHash = e.loginPasswordHash,
+                enabled = e.loginEnabled && e.active
+            )
+        }
+        roles.filter { it.loginId.isNotBlank() && it.loginPasswordHash.startsWith("pbkdf2$") }.forEach { r ->
+            upsertLoginDirectoryEntry(
+                uid = uid,
+                entityId = r.id,
+                loginId = r.loginId,
+                displayName = r.name,
+                isAdminPortal = true,
+                role = r.role,
+                permission = r.permission,
+                branchId = r.assignedBranchId,
+                branchName = r.assignedBranchName,
+                orgName = orgName,
+                apkDownloadUrl = apkDownloadUrl,
+                passwordHash = r.loginPasswordHash,
+                enabled = r.loginEnabled
+            )
+        }
     }
 }
 

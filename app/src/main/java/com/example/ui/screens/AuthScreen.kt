@@ -88,7 +88,9 @@ import com.example.ui.theme.SlateNavy800
 import com.example.ui.theme.SlateNavy900
 import com.example.ui.theme.SurfaceWhite
 import com.example.util.CachedLoginIdentity
+import com.example.util.ExternalActions
 import com.example.util.LoginDirectoryCache
+import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
@@ -101,6 +103,7 @@ fun AuthScreen(
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val isPlaceholderConfig = remember(context) { isPlaceholderWebClientId(context) }
     val (empAccountCount, adminAccountCount) = remember(context) { LoginDirectoryCache.countAccounts(context) }
+    val savedApkUrl = remember(context) { LoginDirectoryCache.getLastApkDownloadUrl(context) }
 
     // 0 = Employee ID, 1 = Admin ID, 2 = Cloud / Device Setup
     var authTab by remember { mutableIntStateOf(if (empAccountCount > 0) 0 else 2) }
@@ -110,6 +113,7 @@ fun AuthScreen(
     var loginIdInput by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    var credLoading by remember { mutableStateOf(false) }
     var credError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -294,10 +298,15 @@ fun AuthScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        if (isAdminPortal) {
-                                            "No Admin IDs created on this device yet. Open the Cloud tab to sign in as Owner and generate Admin Login IDs under Branches & Admin > Access & SOS."
-                                        } else {
-                                            "No Employee IDs created on this device yet. Open the Cloud tab to sign in as Admin and create Employee IDs under Employee Login."
+                                        when {
+                                            !isPlaceholderConfig && isAdminPortal ->
+                                                "Enter the Admin Login ID & Password sent to your WhatsApp (works across phones when created in Cloud Mode)."
+                                            !isPlaceholderConfig ->
+                                                "Enter the Employee ID & Password sent to your WhatsApp (works across phones when created in Cloud Mode)."
+                                            isAdminPortal ->
+                                                "No Admin IDs found on this device. Open the Cloud tab to enter as Owner and generate Admin Login IDs under Branches & Admin > Access & SOS."
+                                            else ->
+                                                "No Employee IDs found on this device. Open the Cloud tab to enter as Admin and create Employee IDs under Employee Login."
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SapphirePrimary,
@@ -311,7 +320,7 @@ fun AuthScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        "$portalCount active ${if (isAdminPortal) "Admin/Manager" else "Employee"} account${if (portalCount == 1) "" else "s"} ready for sign-in.",
+                                        "$portalCount active ${if (isAdminPortal) "Admin/Manager" else "Employee"} account${if (portalCount == 1) "" else "s"} ready for instant sign-in.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = EmeraldSuccess,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -364,19 +373,50 @@ fun AuthScreen(
 
                             Button(
                                 onClick = {
-                                    LoginDirectoryCache.authenticate(
+                                    val cleanId = loginIdInput.trim()
+                                    val cleanPwd = passwordInput.trim()
+                                    if (cleanId.isEmpty() || cleanPwd.isEmpty()) {
+                                        credError = "Enter both Login ID and Password."
+                                        return@Button
+                                    }
+                                    val localResult = LoginDirectoryCache.authenticate(
                                         context = context,
-                                        loginId = loginIdInput,
-                                        rawPassword = passwordInput,
+                                        loginId = cleanId,
+                                        rawPassword = cleanPwd,
                                         isAdminPortal = isAdminPortal
-                                    ).onSuccess { identity ->
+                                    )
+                                    localResult.onSuccess { identity ->
                                         credError = null
                                         passwordInput = ""
                                         onCredentialLogin(identity)
-                                    }.onFailure { err ->
-                                        credError = err.message ?: "Invalid credentials."
+                                    }.onFailure { localErr ->
+                                        if (isPlaceholderConfig) {
+                                            credError = localErr.message ?: "Invalid credentials."
+                                        } else {
+                                            credLoading = true
+                                            credError = null
+                                            scope.launch {
+                                                val dbId = context.getString(R.string.firestore_database_id)
+                                                LoginDirectoryCache.authenticateRemote(
+                                                    context = context,
+                                                    databaseId = dbId,
+                                                    loginId = cleanId,
+                                                    rawPassword = cleanPwd,
+                                                    isAdminPortal = isAdminPortal
+                                                ).onSuccess { identity ->
+                                                    credLoading = false
+                                                    credError = null
+                                                    passwordInput = ""
+                                                    onCredentialLogin(identity)
+                                                }.onFailure { remoteErr ->
+                                                    credLoading = false
+                                                    credError = remoteErr.message ?: localErr.message ?: "Invalid credentials."
+                                                }
+                                            }
+                                        }
                                     }
                                 },
+                                enabled = !credLoading,
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isAdminPortal) SlateNavy900 else SapphirePrimary
@@ -386,12 +426,37 @@ fun AuthScreen(
                                     .height(48.dp)
                                     .testTag("credential_login_submit_button")
                             ) {
-                                Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    if (isAdminPortal) "Sign In to Admin Panel" else "Sign In as Employee",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                )
+                                if (credLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Checking Login...")
+                                } else {
+                                    Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        if (isAdminPortal) "Sign In to Admin Panel" else "Sign In as Employee",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
+
+                            if (savedApkUrl.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = { ExternalActions.openUrl(context, savedApkUrl) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("auth_download_apk_button")
+                                ) {
+                                    Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Download Latest App (APK)")
+                                }
                             }
                         }
 

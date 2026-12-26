@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -52,10 +53,11 @@ import com.example.ui.theme.SapphireSoft
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SlateNavy900
 import com.example.util.CredentialManagerUtil
+import com.example.util.ExternalActions
 
 /**
  * Reusable dialog to auto-generate, edit, toggle, save, and directly send
- * Employee ID or Admin Panel Login ID + Password via WhatsApp.
+ * Employee ID or Admin Panel Login ID + Password + APK Download Link via WhatsApp.
  */
 @Composable
 fun CredentialEditorDialog(
@@ -67,6 +69,7 @@ fun CredentialEditorDialog(
     initialPhone: String,
     initialEnabled: Boolean,
     hasExistingPassword: Boolean,
+    initialApkUrl: String = "",
     onGenerateId: () -> String,
     onDismiss: () -> Unit,
     onSave: (
@@ -75,7 +78,8 @@ fun CredentialEditorDialog(
         rawPassword: String?,
         passwordHash: String?,
         enabled: Boolean,
-        sendWhatsApp: Boolean
+        sendWhatsApp: Boolean,
+        apkDownloadUrl: String
     ) -> Unit
 ) {
     var loginId by remember {
@@ -85,6 +89,7 @@ fun CredentialEditorDialog(
     var rawPassword by remember {
         mutableStateOf(if (hasExistingPassword) "" else CredentialManagerUtil.generateStrongPassword(8))
     }
+    var apkUrl by remember { mutableStateOf(initialApkUrl) }
     var showPassword by remember { mutableStateOf(true) }
     var enabled by remember { mutableStateOf(initialEnabled) }
     var validationError by remember { mutableStateOf("") }
@@ -206,6 +211,23 @@ fun CredentialEditorDialog(
                     Switch(checked = enabled, onCheckedChange = { enabled = it })
                 }
 
+                // Optional APK download link included automatically in WhatsApp message
+                OutlinedTextField(
+                    value = apkUrl,
+                    onValueChange = { apkUrl = it },
+                    label = { Text("App / APK Download Link (optional)") },
+                    placeholder = { Text("https://.../ShiftGuard-ERP.apk") },
+                    leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth().testTag("credential_apk_url_input")
+                )
+                Text(
+                    "Included in the WhatsApp message so the user can download and install the app directly.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SlateMuted
+                )
+
                 if (validationError.isNotBlank()) {
                     Text(validationError, style = MaterialTheme.typography.bodySmall, color = Color(0xFFDC2626))
                 }
@@ -216,16 +238,19 @@ fun CredentialEditorDialog(
                         val cleanId = loginId.trim()
                         val cleanPhone = phone.trim()
                         val cleanPwd = rawPassword.trim()
+                        val rawApk = apkUrl.trim()
+                        val safeApk = ExternalActions.sanitizeWebUrl(rawApk)
                         when {
                             cleanId.isEmpty() -> validationError = "$idLabel is required."
                             cleanPhone.isEmpty() -> validationError = "Mobile number is required for WhatsApp delivery."
                             !hasExistingPassword && cleanPwd.length < 6 -> validationError = "Password must be at least 6 characters."
                             cleanPwd.isEmpty() -> validationError = "Tap Auto Generate or enter a password to send on WhatsApp."
                             cleanPwd.length < 6 -> validationError = "Password must be at least 6 characters."
+                            rawApk.isNotEmpty() && safeApk.isEmpty() -> validationError = "Enter a valid https:// APK download link."
                             else -> {
                                 validationError = ""
                                 val hash = CredentialManagerUtil.hashPassword(cleanPwd)
-                                onSave(cleanId, cleanPhone, cleanPwd, hash, enabled, true)
+                                onSave(cleanId, cleanPhone, cleanPwd, hash, enabled, true, safeApk)
                             }
                         }
                     },
@@ -255,14 +280,17 @@ fun CredentialEditorDialog(
                 onClick = {
                     val cleanId = loginId.trim()
                     val cleanPwd = rawPassword.trim()
+                    val rawApk = apkUrl.trim()
+                    val safeApk = ExternalActions.sanitizeWebUrl(rawApk)
                     when {
                         cleanId.isEmpty() -> validationError = "$idLabel is required."
                         !hasExistingPassword && cleanPwd.length < 6 -> validationError = "Password must be at least 6 characters."
                         cleanPwd.isNotEmpty() && cleanPwd.length < 6 -> validationError = "Password must be at least 6 characters."
+                        rawApk.isNotEmpty() && safeApk.isEmpty() -> validationError = "Enter a valid https:// APK download link."
                         else -> {
                             validationError = ""
                             val hash = if (cleanPwd.isNotEmpty()) CredentialManagerUtil.hashPassword(cleanPwd) else null
-                            onSave(cleanId, phone.trim(), cleanPwd.ifBlank { null }, hash, enabled, false)
+                            onSave(cleanId, phone.trim(), cleanPwd.ifBlank { null }, hash, enabled, false, safeApk)
                         }
                     }
                 },

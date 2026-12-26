@@ -1,5 +1,7 @@
 package com.example.util
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -15,6 +17,40 @@ import java.io.File
 import java.io.FileOutputStream
 
 object ExternalActions {
+
+    fun sanitizeWebUrl(raw: String): String {
+        val clean = raw.trim().take(500)
+        if (clean.isEmpty()) return ""
+        val withScheme = if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+            clean
+        } else if (clean.contains(".") && !clean.contains(":")) {
+            "https://$clean"
+        } else {
+            return ""
+        }
+        val uri = runCatching { Uri.parse(withScheme) }.getOrNull() ?: return ""
+        val scheme = uri.scheme?.lowercase() ?: return ""
+        if (scheme != "https" && scheme != "http") return ""
+        if (uri.host.isNullOrBlank()) return ""
+        return withScheme
+    }
+
+    fun openUrl(context: Context, rawUrl: String): Boolean {
+        val safeUrl = sanitizeWebUrl(rawUrl)
+        if (safeUrl.isEmpty()) return false
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun copyToClipboard(context: Context, label: String, text: String) {
+        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cb.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
 
     fun dialPhone(context: Context, phone: String): Boolean {
         val cleaned = phone.trim().filter { it.isDigit() || it == '+' }
@@ -139,19 +175,32 @@ object ExternalActions {
         rawPassword: String,
         phone: String,
         branchName: String,
-        designation: String
+        designation: String,
+        apkDownloadUrl: String = ""
     ) {
+        val safeUrl = sanitizeWebUrl(apkDownloadUrl)
         val msg = buildString {
             appendLine("*$orgName — Employee App Login Details*")
             appendLine("Hello *$employeeName*,")
             appendLine("Your Employee Login credentials are ready:")
             appendLine()
-            appendLine("Employee ID: *$employeeId*")
-            appendLine("Password: *$rawPassword*")
+            appendLine("Employee ID: $employeeId")
+            appendLine("Password: $rawPassword")
             if (designation.isNotBlank()) appendLine("Designation: $designation")
             if (branchName.isNotBlank()) appendLine("Branch: $branchName")
             appendLine()
-            appendLine("Open the *$orgName* app, choose *Employee ID*, and sign in with the above ID and Password.")
+            if (safeUrl.isNotEmpty()) {
+                appendLine("*Download App (APK):*")
+                appendLine(safeUrl)
+            } else {
+                appendLine("*App Download:*")
+                appendLine("Ask Admin to share the ShiftGuard ERP APK file on WhatsApp.")
+            }
+            appendLine()
+            appendLine("*How to Login:*")
+            appendLine("1. Download & install the $orgName app")
+            appendLine("2. Open the app and tap the *Employee* tab")
+            appendLine("3. Enter the exact Employee ID and Password above")
             appendLine("Please keep your password confidential.")
         }
         sendWhatsAppText(context, phone, msg, "Send Employee Login Details")
@@ -166,19 +215,32 @@ object ExternalActions {
         rawPassword: String,
         phone: String,
         branchName: String,
-        permissionLabel: String
+        permissionLabel: String,
+        apkDownloadUrl: String = ""
     ) {
+        val safeUrl = sanitizeWebUrl(apkDownloadUrl)
         val msg = buildString {
             appendLine("*$orgName — Admin Panel Login Details*")
             appendLine("Hello *$name*,")
             appendLine("Your *$roleLabel* panel credentials are ready:")
             appendLine()
-            appendLine("Login ID: *$loginId*")
-            appendLine("Password: *$rawPassword*")
+            appendLine("Login ID: $loginId")
+            appendLine("Password: $rawPassword")
             appendLine("Access: $permissionLabel")
             if (branchName.isNotBlank()) appendLine("Branch: $branchName")
             appendLine()
-            appendLine("Open the *$orgName* app, choose *Admin ID*, and sign in with the above Login ID and Password.")
+            if (safeUrl.isNotEmpty()) {
+                appendLine("*Download App (APK):*")
+                appendLine(safeUrl)
+            } else {
+                appendLine("*App Download:*")
+                appendLine("Ask Admin to share the ShiftGuard ERP APK file on WhatsApp.")
+            }
+            appendLine()
+            appendLine("*How to Login:*")
+            appendLine("1. Download & install the $orgName app")
+            appendLine("2. Open the app and tap the *Admin ID* tab")
+            appendLine("3. Enter the exact Login ID and Password above")
             appendLine("Please keep your password confidential.")
         }
         sendWhatsAppText(context, phone, msg, "Send Admin Login Details")

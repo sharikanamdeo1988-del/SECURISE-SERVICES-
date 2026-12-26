@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CorporateFare
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.MyLocation
@@ -113,7 +114,7 @@ fun AdminBranchesScreen(
     roles: List<AccessRole>,
     employees: List<Employee>,
     panicAlerts: List<PanicAlert>,
-    onSaveSettings: (orgName: String, emergencyPhone: String, emergencyLabel: String) -> Unit,
+    onSaveSettings: (orgName: String, emergencyPhone: String, emergencyLabel: String, apkDownloadUrl: String) -> Unit,
     onAddDepartment: (Department) -> Unit,
     onDeleteDepartment: (String) -> Unit,
     onAddDesignation: (Designation) -> Unit,
@@ -131,6 +132,7 @@ fun AdminBranchesScreen(
 ) {
     val context = LocalContext.current
     val currentOrgName = settings?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
+    val currentApkUrl = settings?.apkDownloadUrl.orEmpty()
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
 
     var showAddBranch by remember { mutableStateOf(false) }
@@ -458,6 +460,7 @@ fun AdminBranchesScreen(
                 var orgName by remember(settings) { mutableStateOf(settings?.orgName ?: "ShiftGuard ERP") }
                 var sosPhone by remember(settings) { mutableStateOf(settings?.emergencyPhone ?: "112") }
                 var sosLabel by remember(settings) { mutableStateOf(settings?.emergencyLabel ?: "Control Room Helpline") }
+                var apkUrl by remember(settings) { mutableStateOf(settings?.apkDownloadUrl.orEmpty()) }
 
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -466,23 +469,43 @@ fun AdminBranchesScreen(
                 ) {
                     item {
                         ErpCard {
-                            SectionHeader("Emergency Panic Alarm Number", "Updated number dialed when anyone taps SOS")
+                            SectionHeader("Organization, SOS & APK Link", "Emergency number dialed on SOS & APK link sent in WhatsApp logins")
                             Spacer(Modifier.height(8.dp))
                             OutlinedTextField(value = orgName, onValueChange = { orgName = it }, label = { Text("Organization Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(6.dp))
                             OutlinedTextField(value = sosLabel, onValueChange = { sosLabel = it }, label = { Text("Emergency Contact Label") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.height(6.dp))
                             OutlinedTextField(value = sosPhone, onValueChange = { sosPhone = it }, label = { Text("Emergency Mobile Number *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(
+                                value = apkUrl,
+                                onValueChange = { apkUrl = it },
+                                label = { Text("App / APK Download Link (WhatsApp)") },
+                                placeholder = { Text("https://.../ShiftGuard-ERP.apk") },
+                                leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                modifier = Modifier.fillMaxWidth().testTag("admin_settings_apk_url_input")
+                            )
                             Spacer(Modifier.height(10.dp))
                             Button(
-                                onClick = { onSaveSettings(orgName, sosPhone, sosLabel) },
+                                onClick = {
+                                    val raw = apkUrl.trim()
+                                    val safe = ExternalActions.sanitizeWebUrl(raw)
+                                    if (raw.isNotEmpty() && safe.isEmpty()) {
+                                        onShowMessage("Enter a valid https:// APK download link.")
+                                    } else {
+                                        onSaveSettings(orgName, sosPhone, sosLabel, safe)
+                                        apkUrl = safe
+                                    }
+                                },
                                 enabled = activeRole.role == UserRole.SUPER_ADMIN,
                                 colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
                                 modifier = Modifier.fillMaxWidth().testTag("save_sos_settings_button")
                             ) {
                                 Icon(Icons.Outlined.WarningAmber, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Save Emergency & Org Settings")
+                                Text("Save Org, SOS & APK Link")
                             }
                         }
                     }
@@ -863,7 +886,8 @@ fun AdminBranchesScreen(
                         rawPassword = cleanPwd,
                         phone = cleanPhone,
                         branchName = branch?.name ?: "Main Site",
-                        designation = desig
+                        designation = desig,
+                        apkDownloadUrl = currentApkUrl
                     )
                 }
                 showAddEmp = false
@@ -1010,7 +1034,8 @@ fun AdminBranchesScreen(
                         rawPassword = cleanPwd,
                         phone = cleanPhone,
                         branchName = branch?.name ?: "All Branches",
-                        permissionLabel = perm.label
+                        permissionLabel = perm.label,
+                        apkDownloadUrl = currentApkUrl
                     )
                 }
                 showAddRole = false
@@ -1114,9 +1139,19 @@ fun AdminBranchesScreen(
             initialPhone = emp.phone,
             initialEnabled = emp.loginEnabled,
             hasExistingPassword = emp.loginPasswordHash.isNotBlank(),
+            initialApkUrl = currentApkUrl,
             onGenerateId = { CredentialManagerUtil.generateEmployeeId(emp.fullName, employees.size + 1) },
             onDismiss = { editingEmpCred = null },
-            onSave = { newId, newPhone, rawPwd, hash, enabled, sendWa ->
+            onSave = { newId, newPhone, rawPwd, hash, enabled, sendWa, updatedApkUrl ->
+                val finalApk = updatedApkUrl.ifBlank { currentApkUrl }
+                if (updatedApkUrl != currentApkUrl && updatedApkUrl.isNotBlank() && activeRole.role == UserRole.SUPER_ADMIN) {
+                    onSaveSettings(
+                        currentOrgName,
+                        settings?.emergencyPhone ?: "112",
+                        settings?.emergencyLabel ?: "Control Room Helpline",
+                        updatedApkUrl
+                    )
+                }
                 onUpdateEmployeeCredentials(emp.id, newId, newPhone, hash, enabled)
                 if (sendWa && !rawPwd.isNullOrBlank()) {
                     ExternalActions.sendEmployeeCredentialsViaWhatsApp(
@@ -1127,7 +1162,8 @@ fun AdminBranchesScreen(
                         rawPassword = rawPwd,
                         phone = newPhone,
                         branchName = emp.branchName,
-                        designation = emp.designation
+                        designation = emp.designation,
+                        apkDownloadUrl = finalApk
                     )
                 }
                 editingEmpCred = null
@@ -1152,9 +1188,19 @@ fun AdminBranchesScreen(
             initialPhone = r.phone,
             initialEnabled = r.loginEnabled,
             hasExistingPassword = r.loginPasswordHash.isNotBlank(),
+            initialApkUrl = currentApkUrl,
             onGenerateId = { CredentialManagerUtil.generateAdminLoginId(prefix, r.name) },
             onDismiss = { editingRoleCred = null },
-            onSave = { newId, newPhone, rawPwd, hash, enabled, sendWa ->
+            onSave = { newId, newPhone, rawPwd, hash, enabled, sendWa, updatedApkUrl ->
+                val finalApk = updatedApkUrl.ifBlank { currentApkUrl }
+                if (updatedApkUrl != currentApkUrl && updatedApkUrl.isNotBlank() && activeRole.role == UserRole.SUPER_ADMIN) {
+                    onSaveSettings(
+                        currentOrgName,
+                        settings?.emergencyPhone ?: "112",
+                        settings?.emergencyLabel ?: "Control Room Helpline",
+                        updatedApkUrl
+                    )
+                }
                 onUpdateRoleCredentials(r.id, newId, newPhone, hash, enabled)
                 if (sendWa && !rawPwd.isNullOrBlank()) {
                     ExternalActions.sendAdminCredentialsViaWhatsApp(
@@ -1166,7 +1212,8 @@ fun AdminBranchesScreen(
                         rawPassword = rawPwd,
                         phone = newPhone,
                         branchName = r.assignedBranchName,
-                        permissionLabel = permObj.label
+                        permissionLabel = permObj.label,
+                        apkDownloadUrl = finalApk
                     )
                 }
                 editingRoleCred = null

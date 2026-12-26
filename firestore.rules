@@ -37,6 +37,28 @@ service cloud.firestore {
       return isStr(d.orgName, 120) && d.orgName.size() >= 1 &&
              isStr(d.emergencyPhone, 30) && d.emergencyPhone.size() >= 3 &&
              isStr(d.emergencyLabel, 80) &&
+             isOptStr(d, 'apkDownloadUrl', 500) &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidLoginKey(id) {
+      return id is string && id.size() >= 5 && id.size() <= 70 && id.matches('^(emp|adm)_[a-z0-9\\-]+$');
+    }
+
+    function isValidLoginDirectoryEntry(d) {
+      return isStr(d.ownerUid, 128) && d.ownerUid.size() >= 1 &&
+             isStr(d.entityId, 128) &&
+             isStr(d.loginId, 60) && d.loginId.size() >= 1 &&
+             isStr(d.displayName, 120) && d.displayName.size() >= 1 &&
+             d.isAdminPortal is bool &&
+             d.role in ['SUPER_ADMIN', 'MANAGER', 'CLIENT', 'EMPLOYEE'] &&
+             d.permission in ['VIEW_ONLY', 'VIEW_AND_DOWNLOAD', 'BRANCH_EDITOR', 'FULL_ACCESS'] &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.orgName, 120) &&
+             isOptStr(d, 'apkDownloadUrl', 500) &&
+             isStr(d.passwordHash, 200) && d.passwordHash.matches('^pbkdf2\\$[0-9a-f]+\\$[0-9a-f]+$') &&
+             d.enabled is bool &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
@@ -456,12 +478,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(settingId) &&
                          incoming().keys().hasAll(['orgName', 'emergencyPhone', 'emergencyLabel', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'apkDownloadUrl', 'createdAt', 'updatedAt']) &&
                          isValidOrgSettings(incoming());
         allow update: if isOwner(userId) && isValidId(settingId) &&
                          isValidOrgSettings(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'apkDownloadUrl', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(settingId);
       }
 
@@ -788,6 +810,26 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'approverNote', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(leaveId);
       }
+    }
+
+    // Minimal cross-device credential lookup: exact single-doc get ONLY (list denied),
+    // stores ONLY salted PBKDF2 hashes with zero PII, writable strictly by owning Admin.
+    match /loginDirectory/{loginKey} {
+      allow get: if isValidLoginKey(loginKey);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidLoginKey(loginKey) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerUid', 'entityId', 'loginId', 'displayName', 'isAdminPortal', 'role', 'permission', 'branchId', 'branchName', 'orgName', 'passwordHash', 'enabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'entityId', 'loginId', 'displayName', 'isAdminPortal', 'role', 'permission', 'branchId', 'branchName', 'orgName', 'apkDownloadUrl', 'passwordHash', 'enabled', 'createdAt', 'updatedAt']) &&
+                       isValidLoginDirectoryEntry(incoming());
+      allow update: if isSignedIn() && isValidLoginKey(loginKey) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['entityId', 'loginId', 'displayName', 'isAdminPortal', 'role', 'permission', 'branchId', 'branchName', 'orgName', 'apkDownloadUrl', 'passwordHash', 'enabled', 'updatedAt']) &&
+                       isValidLoginDirectoryEntry(incoming());
+      allow delete: if isSignedIn() && isValidLoginKey(loginKey) &&
+                       existing().ownerUid == request.auth.uid;
     }
   }
 }

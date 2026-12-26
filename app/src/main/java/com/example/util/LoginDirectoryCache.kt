@@ -5,6 +5,8 @@ import com.example.data.AccessPermission
 import com.example.data.AccessRole
 import com.example.data.Employee
 import com.example.data.UserRole
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,60 +21,82 @@ data class CachedLoginIdentity(
     val branchId: String,
     val branchName: String,
     val passwordHash: String,
-    val enabled: Boolean
+    val enabled: Boolean,
+    val orgName: String = "",
+    val apkDownloadUrl: String = ""
 )
 
 /**
  * Private on-device lookup cache storing ONLY salted PBKDF2 password hashes
- * (never plaintext passwords) so Employee ID / Admin ID login works directly
- * from the sign-in screen after an admin creates accounts.
+ * (never plaintext passwords) plus remote single-document Cloud Firestore lookup
+ * so Employee ID / Admin ID login works reliably both on the same device and across
+ * employees' own devices.
  */
 object LoginDirectoryCache {
     private const val PREFS_NAME = "shiftguard_login_directory"
     private const val KEY_ENTRIES = "entries_json"
+    private const val KEY_APK_URL = "apk_download_url"
+
+    fun saveApkDownloadUrl(context: Context, rawUrl: String) {
+        val safe = ExternalActions.sanitizeWebUrl(rawUrl)
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_APK_URL, safe).apply()
+    }
+
+    fun getLastApkDownloadUrl(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return ExternalActions.sanitizeWebUrl(prefs.getString(KEY_APK_URL, "").orEmpty())
+    }
 
     fun syncFromState(
         context: Context,
         employees: List<Employee>,
-        roles: List<AccessRole>
+        roles: List<AccessRole>,
+        orgName: String = "",
+        apkDownloadUrl: String = ""
     ) {
-        val arr = JSONArray()
+        val safeApkUrl = ExternalActions.sanitizeWebUrl(apkDownloadUrl)
+        if (safeApkUrl.isNotEmpty()) saveApkDownloadUrl(context, safeApkUrl)
+        val entries = mutableListOf<CachedLoginIdentity>()
         employees.filter { it.employeeCode.isNotBlank() && it.loginPasswordHash.isNotBlank() }.forEach { e ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", e.id)
-                    put("loginId", e.employeeCode.trim())
-                    put("displayName", e.fullName.trim())
-                    put("phone", e.phone.trim())
-                    put("isAdminPortal", false)
-                    put("role", UserRole.EMPLOYEE.name)
-                    put("permission", AccessPermission.BRANCH_EDITOR.name)
-                    put("branchId", e.branchId)
-                    put("branchName", e.branchName)
-                    put("passwordHash", e.loginPasswordHash)
-                    put("enabled", e.loginEnabled && e.active)
-                }
+            entries.add(
+                CachedLoginIdentity(
+                    id = e.id,
+                    loginId = e.employeeCode.trim(),
+                    displayName = e.fullName.trim(),
+                    phone = e.phone.trim(),
+                    isAdminPortal = false,
+                    role = UserRole.EMPLOYEE.name,
+                    permission = AccessPermission.BRANCH_EDITOR.name,
+                    branchId = e.branchId,
+                    branchName = e.branchName,
+                    passwordHash = e.loginPasswordHash,
+                    enabled = e.loginEnabled && e.active,
+                    orgName = orgName,
+                    apkDownloadUrl = safeApkUrl
+                )
             )
         }
         roles.filter { it.loginId.isNotBlank() && it.loginPasswordHash.isNotBlank() }.forEach { r ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", r.id)
-                    put("loginId", r.loginId.trim())
-                    put("displayName", r.name.trim())
-                    put("phone", r.phone.trim())
-                    put("isAdminPortal", true)
-                    put("role", r.role)
-                    put("permission", r.permission)
-                    put("branchId", r.assignedBranchId)
-                    put("branchName", r.assignedBranchName)
-                    put("passwordHash", r.loginPasswordHash)
-                    put("enabled", r.loginEnabled)
-                }
+            entries.add(
+                CachedLoginIdentity(
+                    id = r.id,
+                    loginId = r.loginId.trim(),
+                    displayName = r.name.trim(),
+                    phone = r.phone.trim(),
+                    isAdminPortal = true,
+                    role = r.role,
+                    permission = r.permission,
+                    branchId = r.assignedBranchId,
+                    branchName = r.assignedBranchName,
+                    passwordHash = r.loginPasswordHash,
+                    enabled = r.loginEnabled,
+                    orgName = orgName,
+                    apkDownloadUrl = safeApkUrl
+                )
             )
         }
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_ENTRIES, arr.toString()).apply()
+        writeAll(context, entries)
     }
 
     fun authenticate(
@@ -104,6 +128,80 @@ object LoginDirectoryCache {
         return Result.success(match)
     }
 
+    /**
+     * Exact single-document Firestore lookup in /loginDirectory/{loginKey} so employees
+     * and branch managers can log in from their own phones using the exact ID and
+     * Password sent on WhatsApp. List/enumeration is strictly denied in firestore.rules.
+     */
+    suspend fun authenticateRemote(
+        context: Context,
+        databaseId: String,
+        loginId: String,
+        rawPassword: String,
+        isAdminPortal: Boolean
+    ): Result<CachedLoginIdentity> = runCatching {
+        val cleanId = loginId.trim()
+        val cleanPwd = rawPassword.trim()
+        require(cleanId.isNotEmpty() && cleanPwd.isNotEmpty()) {
+            "Enter both Login ID and Password."
+        }
+        val key = CredentialManagerUtil.loginDirectoryKey(cleanId, isAdminPortal)
+        require(key.length >= 5) {
+            "Enter a valid ${if (isAdminPortal) "Admin Login ID" else "Employee ID"}."
+        }
+        val db = FirebaseFirestore.getInstance(databaseId)
+        val snap = db.collection("loginDirectory").document(key).get().await()
+        if (!snap.exists()) {
+            throw IllegalArgumentException(
+                if (isAdminPortal) {
+                    "Admin Login ID not found. Make sure Admin created it while signed in with Google Cloud."
+                } else {
+                    "Employee ID not found. Make sure Admin created it while signed in with Google Cloud."
+                }
+            )
+        }
+        val enabled = snap.getBoolean("enabled") ?: false
+        if (!enabled) {
+            throw IllegalArgumentException("This login account is currently disabled by Admin.")
+        }
+        val storedHash = snap.getString("passwordHash").orEmpty()
+        if (!CredentialManagerUtil.verifyPassword(cleanPwd, storedHash)) {
+            throw IllegalArgumentException("Incorrect password. Check the exact password sent on WhatsApp.")
+        }
+        val safeApk = ExternalActions.sanitizeWebUrl(snap.getString("apkDownloadUrl").orEmpty())
+        val identity = CachedLoginIdentity(
+            id = snap.getString("entityId").orEmpty().ifBlank { key },
+            loginId = snap.getString("loginId").orEmpty().ifBlank { cleanId.uppercase() },
+            displayName = snap.getString("displayName").orEmpty().ifBlank { cleanId.uppercase() },
+            phone = "",
+            isAdminPortal = snap.getBoolean("isAdminPortal") ?: isAdminPortal,
+            role = snap.getString("role").orEmpty().ifBlank { UserRole.EMPLOYEE.name },
+            permission = snap.getString("permission").orEmpty().ifBlank { AccessPermission.BRANCH_EDITOR.name },
+            branchId = snap.getString("branchId").orEmpty(),
+            branchName = snap.getString("branchName").orEmpty(),
+            passwordHash = storedHash,
+            enabled = true,
+            orgName = snap.getString("orgName").orEmpty(),
+            apkDownloadUrl = safeApk
+        )
+        upsertIdentity(context, identity)
+        if (safeApk.isNotEmpty()) saveApkDownloadUrl(context, safeApk)
+        identity
+    }
+
+    fun upsertIdentity(context: Context, identity: CachedLoginIdentity) {
+        if (identity.loginId.isBlank() || identity.passwordHash.isBlank()) return
+        val existing = readAll(context).toMutableList()
+        existing.removeAll {
+            it.isAdminPortal == identity.isAdminPortal && (
+                (identity.id.isNotBlank() && it.id == identity.id) ||
+                    it.loginId.equals(identity.loginId, ignoreCase = true)
+                )
+        }
+        existing.add(identity)
+        writeAll(context, existing)
+    }
+
     fun upsertEmployee(
         context: Context,
         id: String,
@@ -113,21 +211,16 @@ object LoginDirectoryCache {
         branchId: String,
         branchName: String,
         passwordHash: String,
-        enabled: Boolean
+        enabled: Boolean,
+        orgName: String = "",
+        apkDownloadUrl: String = ""
     ) {
         val cleanId = employeeCode.trim()
         if (cleanId.isEmpty() || passwordHash.isBlank()) return
-        val existing = readAll(context).toMutableList()
-        val keyId = id.trim()
-        existing.removeAll {
-            (!it.isAdminPortal) && (
-                (keyId.isNotEmpty() && it.id == keyId) ||
-                    it.loginId.equals(cleanId, ignoreCase = true)
-                )
-        }
-        existing.add(
+        upsertIdentity(
+            context,
             CachedLoginIdentity(
-                id = keyId.ifEmpty { "emp_${cleanId.lowercase()}" },
+                id = id.trim().ifEmpty { "emp_${cleanId.lowercase()}" },
                 loginId = cleanId,
                 displayName = fullName.trim().ifBlank { cleanId },
                 phone = phone.trim(),
@@ -137,26 +230,23 @@ object LoginDirectoryCache {
                 branchId = branchId,
                 branchName = branchName,
                 passwordHash = passwordHash,
-                enabled = enabled
+                enabled = enabled,
+                orgName = orgName,
+                apkDownloadUrl = ExternalActions.sanitizeWebUrl(apkDownloadUrl)
             )
         )
-        writeAll(context, existing)
     }
 
     fun upsertAdminRole(
         context: Context,
-        role: AccessRole
+        role: AccessRole,
+        orgName: String = "",
+        apkDownloadUrl: String = ""
     ) {
         val cleanId = role.loginId.trim()
         if (cleanId.isEmpty() || role.loginPasswordHash.isBlank()) return
-        val existing = readAll(context).toMutableList()
-        existing.removeAll {
-            it.isAdminPortal && (
-                (role.id.isNotBlank() && it.id == role.id) ||
-                    it.loginId.equals(cleanId, ignoreCase = true)
-                )
-        }
-        existing.add(
+        upsertIdentity(
+            context,
             CachedLoginIdentity(
                 id = role.id.ifBlank { "adm_${cleanId.lowercase()}" },
                 loginId = cleanId,
@@ -168,10 +258,11 @@ object LoginDirectoryCache {
                 branchId = role.assignedBranchId,
                 branchName = role.assignedBranchName,
                 passwordHash = role.loginPasswordHash,
-                enabled = role.loginEnabled
+                enabled = role.loginEnabled,
+                orgName = orgName,
+                apkDownloadUrl = ExternalActions.sanitizeWebUrl(apkDownloadUrl)
             )
         )
-        writeAll(context, existing)
     }
 
     fun removeEntry(context: Context, id: String, isAdminPortal: Boolean) {
@@ -201,6 +292,8 @@ object LoginDirectoryCache {
                     put("branchName", e.branchName)
                     put("passwordHash", e.passwordHash)
                     put("enabled", e.enabled)
+                    put("orgName", e.orgName)
+                    put("apkDownloadUrl", e.apkDownloadUrl)
                 }
             )
         }
@@ -228,7 +321,9 @@ object LoginDirectoryCache {
                             branchId = o.optString("branchId"),
                             branchName = o.optString("branchName"),
                             passwordHash = o.optString("passwordHash"),
-                            enabled = o.optBoolean("enabled", true)
+                            enabled = o.optBoolean("enabled", true),
+                            orgName = o.optString("orgName"),
+                            apkDownloadUrl = o.optString("apkDownloadUrl")
                         )
                     )
                 }

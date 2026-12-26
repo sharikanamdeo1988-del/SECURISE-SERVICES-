@@ -79,14 +79,16 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
     override fun observeRegularizations(): Flow<List<AttendanceRegularization>> = regularizationsFlow.asStateFlow()
     override fun observeLeaveRequests(): Flow<List<LeaveRequest>> = leaveRequestsFlow.asStateFlow()
 
-    override suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String): Result<Unit> = runCatching {
+    override suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String, apkDownloadUrl: String): Result<Unit> = runCatching {
         val cleanPhone = emergencyPhone.trim().take(30)
         require(cleanPhone.length >= 3) { "Enter a valid emergency contact number." }
+        val cleanUrl = com.example.util.ExternalActions.sanitizeWebUrl(apkDownloadUrl)
         settingsFlow.value = OrgSettings(
             id = "org",
             orgName = orgName.trim().take(120).ifBlank { "ShiftGuard ERP" },
             emergencyPhone = cleanPhone,
-            emergencyLabel = emergencyLabel.trim().take(80).ifBlank { "Control Room Helpline" }
+            emergencyLabel = emergencyLabel.trim().take(80).ifBlank { "Control Room Helpline" },
+            apkDownloadUrl = cleanUrl
         )
         persistToDisk()
     }
@@ -740,6 +742,13 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         persistToDisk()
     }
 
+    override suspend fun syncLoginDirectory(
+        orgName: String,
+        apkDownloadUrl: String,
+        employees: List<Employee>,
+        roles: List<AccessRole>
+    ): Result<Unit> = Result.success(Unit)
+
     private fun persistToDisk() {
         runCatching {
             val root = JSONObject()
@@ -748,6 +757,7 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
                     put("orgName", s.orgName)
                     put("emergencyPhone", s.emergencyPhone)
                     put("emergencyLabel", s.emergencyLabel)
+                    put("apkDownloadUrl", s.apkDownloadUrl)
                 })
             }
             root.put("departments", JSONArray(departmentsFlow.value.map {
@@ -983,7 +993,13 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         runCatching {
             val root = JSONObject(storeFile.readText(Charsets.UTF_8))
             root.optJSONObject("settings")?.let { o ->
-                settingsFlow.value = OrgSettings("org", o.optString("orgName", "ShiftGuard ERP"), o.optString("emergencyPhone"), o.optString("emergencyLabel"))
+                settingsFlow.value = OrgSettings(
+                    "org",
+                    o.optString("orgName", "ShiftGuard ERP"),
+                    o.optString("emergencyPhone"),
+                    o.optString("emergencyLabel"),
+                    o.optString("apkDownloadUrl")
+                )
             }
             departmentsFlow.value = root.optJSONArray("departments").mapObjects { o ->
                 Department(o.optString("id"), o.optString("name"), o.optString("code"))

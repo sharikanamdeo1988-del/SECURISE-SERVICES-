@@ -20,8 +20,14 @@ object CredentialManagerUtil {
     private const val UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
     private const val LOWER = "abcdefghjkmnpqrstuvwxyz"
     private const val DIGITS = "23456789"
-    private const val SYMBOLS = "@#$%&*"
+    private const val SYMBOLS = "@#$%&"
     private const val ALL_CHARS = UPPER + LOWER + DIGITS + SYMBOLS
+
+    fun loginDirectoryKey(loginId: String, isAdminPortal: Boolean): String {
+        val sanitized = loginId.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9\\-]"), "")
+        val prefix = if (isAdminPortal) "adm" else "emp"
+        return "${prefix}_$sanitized".take(70)
+    }
 
     fun generateEmployeeId(fullName: String, sequenceHint: Int = 1): String {
         val initials = fullName

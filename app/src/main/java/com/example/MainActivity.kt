@@ -349,9 +349,27 @@ private fun ErpAppShell(
         if (initialRoleOverride != null) vm.setActiveRole(initialRoleOverride)
     }
 
-    LaunchedEffect(employees, accessRoles) {
-        if (employees.isNotEmpty() || accessRoles.isNotEmpty()) {
-            LoginDirectoryCache.syncFromState(context, employees, accessRoles)
+    val orgName = settings?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
+    val apkDownloadUrl = settings?.apkDownloadUrl.orEmpty()
+    val emergencyPhone = settings?.emergencyPhone?.ifBlank { "112" } ?: "112"
+    val emergencyLabel = settings?.emergencyLabel?.ifBlank { "Emergency Helpline" } ?: "Emergency Helpline"
+    var lastCloudSyncSignature by remember { mutableStateOf("") }
+
+    LaunchedEffect(employees, accessRoles, orgName, apkDownloadUrl, useCloud) {
+        if (employees.isNotEmpty() || accessRoles.isNotEmpty() || apkDownloadUrl.isNotBlank()) {
+            LoginDirectoryCache.syncFromState(context, employees, accessRoles, orgName, apkDownloadUrl)
+            if (useCloud && (employees.isNotEmpty() || accessRoles.isNotEmpty())) {
+                val sig = buildString {
+                    append(orgName).append('|').append(apkDownloadUrl).append('|')
+                    employees.forEach { append(it.employeeCode).append(':').append(it.loginPasswordHash.hashCode()).append(':').append(it.loginEnabled).append(';') }
+                    append('|')
+                    accessRoles.forEach { append(it.loginId).append(':').append(it.loginPasswordHash.hashCode()).append(':').append(it.loginEnabled).append(';') }
+                }
+                if (sig != lastCloudSyncSignature) {
+                    lastCloudSyncSignature = sig
+                    vm.syncLoginDirectoryToCloud()
+                }
+            }
         }
     }
 
@@ -378,9 +396,6 @@ private fun ErpAppShell(
     val effectiveBranchId = if (activeRole.isBranchRestricted) activeRole.assignedBranchId else selectedBranchId
     val effectiveBranchLabel = if (effectiveBranchId.isBlank()) "All Branches"
         else branches.firstOrNull { it.id == effectiveBranchId }?.name ?: activeRole.assignedBranchName.ifBlank { "Branch" }
-    val orgName = settings?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
-    val emergencyPhone = settings?.emergencyPhone?.ifBlank { "112" } ?: "112"
-    val emergencyLabel = settings?.emergencyLabel?.ifBlank { "Emergency Helpline" } ?: "Emergency Helpline"
 
     // Apply branch scoping automatically for Client/Manager or selected branch filter
     val fEmployees = remember(employees, effectiveBranchId) { if (effectiveBranchId.isBlank()) employees else employees.filter { it.branchId == effectiveBranchId } }
@@ -468,7 +483,9 @@ private fun ErpAppShell(
                 branchId = emp.branchId,
                 branchName = emp.branchName,
                 passwordHash = emp.loginPasswordHash,
-                enabled = emp.loginEnabled && emp.active
+                enabled = emp.loginEnabled && emp.active,
+                orgName = orgName,
+                apkDownloadUrl = apkDownloadUrl
             )
         }
     }
@@ -486,7 +503,9 @@ private fun ErpAppShell(
                     branchId = emp.branchId,
                     branchName = emp.branchName,
                     passwordHash = hashToCache,
-                    enabled = enabled && emp.active
+                    enabled = enabled && emp.active,
+                    orgName = orgName,
+                    apkDownloadUrl = apkDownloadUrl
                 )
             }
         }
@@ -502,7 +521,9 @@ private fun ErpAppShell(
     }
     val addRoleAndCache: (com.example.data.AccessRole) -> Unit = { r ->
         vm.addAccessRole(r)
-        if (r.loginPasswordHash.isNotBlank()) LoginDirectoryCache.upsertAdminRole(context, r)
+        if (r.loginPasswordHash.isNotBlank()) {
+            LoginDirectoryCache.upsertAdminRole(context, r, orgName, apkDownloadUrl)
+        }
     }
     val updateRoleCredsByIdAndCache: (String, String, String, String?, Boolean) -> Unit =
         { id, loginId, phone, pwdHash, enabled ->
@@ -512,7 +533,9 @@ private fun ErpAppShell(
             if (role != null && hashToCache.isNotBlank()) {
                 LoginDirectoryCache.upsertAdminRole(
                     context,
-                    role.copy(loginId = loginId, phone = phone, loginPasswordHash = hashToCache, loginEnabled = enabled)
+                    role.copy(loginId = loginId, phone = phone, loginPasswordHash = hashToCache, loginEnabled = enabled),
+                    orgName,
+                    apkDownloadUrl
                 )
             }
         }
@@ -653,6 +676,7 @@ private fun ErpAppShell(
                     ShellScreen.ONBOARDING -> OnboardingScreen(
                         orgName = orgName,
                         emergencyPhone = emergencyPhone,
+                        apkDownloadUrl = apkDownloadUrl,
                         activeRole = activeRole,
                         branches = branches,
                         employees = employees,
@@ -721,11 +745,14 @@ private fun ErpAppShell(
                     )
                     ShellScreen.EMPLOYEE_LOGINS -> EmployeeLoginsScreen(
                         orgName = orgName,
+                        useCloud = useCloud,
+                        apkDownloadUrl = apkDownloadUrl,
                         activeRole = activeRole,
                         branches = branches,
                         departments = departments,
                         designations = designations,
                         employees = fEmployees,
+                        onSaveApkUrl = vm::saveApkDownloadUrl,
                         onCreateEmployee = createEmployeeAndCache,
                         onUpdateCredentials = updateEmployeeCredsAndCache,
                         onSwitchToEmployeeLogin = onSwitchToEmployeeLogin,

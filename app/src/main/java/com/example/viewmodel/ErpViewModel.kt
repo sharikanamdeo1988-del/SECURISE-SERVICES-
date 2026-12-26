@@ -147,10 +147,29 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
         }
     }
 
-    fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String) =
-        runMutation("Organization & emergency contact updated.") {
-            repo.saveOrgSettings(orgName, emergencyPhone, emergencyLabel)
+    fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String, apkDownloadUrl: String = orgSettings.value?.apkDownloadUrl.orEmpty()) =
+        runMutation("Organization, SOS & APK link updated.") {
+            repo.saveOrgSettings(orgName, emergencyPhone, emergencyLabel, apkDownloadUrl)
         }
+
+    fun saveApkDownloadUrl(apkDownloadUrl: String) {
+        val current = orgSettings.value
+        val orgName = current?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
+        val phone = current?.emergencyPhone?.ifBlank { "112" } ?: "112"
+        val label = current?.emergencyLabel?.ifBlank { "Control Room Helpline" } ?: "Control Room Helpline"
+        runMutation("APK download link saved.") {
+            repo.saveOrgSettings(orgName, phone, label, apkDownloadUrl)
+        }
+    }
+
+    fun syncLoginDirectoryToCloud() {
+        val current = orgSettings.value
+        val orgName = current?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
+        val apkUrl = current?.apkDownloadUrl.orEmpty()
+        viewModelScope.launch {
+            repo.syncLoginDirectory(orgName, apkUrl, employees.value, accessRoles.value)
+        }
+    }
 
     fun addDepartment(d: Department) = runMutation("Department added.") { repo.addDepartment(d) }
     fun deleteDepartment(id: String) = runMutation("Department removed.") { repo.deleteDepartment(id) }
