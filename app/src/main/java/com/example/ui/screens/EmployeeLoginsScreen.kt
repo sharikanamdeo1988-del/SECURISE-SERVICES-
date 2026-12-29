@@ -169,13 +169,15 @@ fun EmployeeLoginsScreen(
     }
     val showDeviceMonitor = !isCredentialSession || activeRole.role == UserRole.SUPER_ADMIN
     val canDeleteSessions = !isCredentialSession && activeRole.role == UserRole.SUPER_ADMIN
+    val canManageLogins = !isCredentialSession && activeRole.canAddOrEdit
 
-    val filteredEmployees = remember(employees, searchQuery, activeFilter) {
+    val filteredEmployees = remember(employees, searchQuery, activeFilter, useCloud) {
         val q = searchQuery.trim()
         employees.filter { emp ->
             val matchesFilter = when (activeFilter) {
                 LoginFilter.ALL -> true
-                LoginFilter.READY -> emp.loginPasswordHash.isNotBlank() && emp.loginEnabled && emp.active
+                LoginFilter.READY -> emp.loginPasswordHash.isNotBlank() && emp.loginEnabled && emp.active &&
+                    (!useCloud || emp.activeSessionKey.length == 64)
                 LoginFilter.NEED_PASSWORD -> emp.loginPasswordHash.isBlank() || (useCloud && emp.activeSessionKey.length != 64)
                 LoginFilter.DISABLED -> !emp.loginEnabled || !emp.active
             }
@@ -363,7 +365,7 @@ fun EmployeeLoginsScreen(
                                 LoginDirectoryCache.saveApkDownloadUrl(context, safe)
                             }
                         },
-                        enabled = activeRole.canAddOrEdit,
+                        enabled = canManageLogins,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.weight(1f).height(48.dp).testTag("save_apk_link_button")
                     ) {
@@ -382,7 +384,7 @@ fun EmployeeLoginsScreen(
                         Text("Share APK", maxLines = 1)
                     }
                 }
-                if (useCloud && activeRole.canAddOrEdit) {
+                if (useCloud && canManageLogins) {
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = onSyncToCloud,
@@ -394,13 +396,21 @@ fun EmployeeLoginsScreen(
                         Text("Sync All Logins to Cloud Now", maxLines = 1)
                     }
                 }
+                if (isCredentialSession) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Live Monitor View: sign in with the Owner Google account to create or reset login IDs.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SlateMuted
+                    )
+                }
             }
         }
 
         // Primary Actions: Create Employee Login & Test Employee Login
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (activeRole.canAddOrEdit) {
+                if (canManageLogins) {
                     Button(
                         onClick = { showCreateDialog = true },
                         shape = RoundedCornerShape(12.dp),
@@ -643,7 +653,7 @@ fun EmployeeLoginsScreen(
                         StatusPill(statusLabel, statusColor, statusBg)
                     }
 
-                    if (activeRole.canAddOrEdit) {
+                    if (canManageLogins) {
                         Spacer(Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),

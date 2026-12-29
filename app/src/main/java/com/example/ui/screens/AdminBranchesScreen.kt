@@ -5,12 +5,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,6 +31,8 @@ import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CorporateFare
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LocationOn
@@ -47,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -103,6 +109,7 @@ import com.example.util.ExternalActions
 import com.example.util.LocationHelper
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdminBranchesScreen(
     initialTab: Int = 0,
@@ -114,6 +121,11 @@ fun AdminBranchesScreen(
     roles: List<AccessRole>,
     employees: List<Employee>,
     panicAlerts: List<PanicAlert>,
+    useCloud: Boolean = false,
+    isCredentialSession: Boolean = false,
+    connectedDeviceCount: Int = 0,
+    onDutyDeviceCount: Int = 0,
+    onOpenEmployeeLogins: () -> Unit = {},
     onSaveSettings: (orgName: String, emergencyPhone: String, emergencyLabel: String, apkDownloadUrl: String) -> Unit,
     onAddDepartment: (Department) -> Unit,
     onDeleteDepartment: (String) -> Unit,
@@ -134,6 +146,8 @@ fun AdminBranchesScreen(
     val currentOrgName = settings?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
     val currentApkUrl = settings?.apkDownloadUrl.orEmpty()
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    val canOwnerSuperAdmin = !isCredentialSession && activeRole.role == UserRole.SUPER_ADMIN
+    val canOwnerAddOrEdit = !isCredentialSession && activeRole.canAddOrEdit
 
     var showAddBranch by remember { mutableStateOf(false) }
     var showAddRole by remember { mutableStateOf(false) }
@@ -151,6 +165,27 @@ fun AdminBranchesScreen(
             Tab(selected = selectedTab == 3, onClick = { selectedTab = 3 }, text = { Text("Access & SOS") })
         }
 
+        if (isCredentialSession) {
+            Surface(
+                color = SapphireSoft,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Info, contentDescription = null, tint = SapphirePrimary, modifier = Modifier.size(18.dp))
+                    Text(
+                        "Connected live to the Admin Panel. Sign in with the Owner Google account to add/delete branches, staff, or login IDs.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SlateNavy900
+                    )
+                }
+            }
+        }
+
         when (selectedTab) {
             0 -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -161,7 +196,7 @@ fun AdminBranchesScreen(
                     SectionHeader(
                         title = "Branches & Geofence Sites",
                         subtitle = "${branches.size} sites with live GPS coordinates & radius",
-                        trailing = if (activeRole.role == UserRole.SUPER_ADMIN) {
+                        trailing = if (canOwnerSuperAdmin) {
                             {
                                 OutlinedButton(
                                     onClick = { showAddBranch = true },
@@ -230,7 +265,7 @@ fun AdminBranchesScreen(
                                             Icon(Icons.Outlined.Call, contentDescription = stringResource(R.string.cd_call_employee), tint = EmeraldSuccess)
                                         }
                                     }
-                                    if (activeRole.role == UserRole.SUPER_ADMIN) {
+                                    if (canOwnerSuperAdmin) {
                                         IconButton(onClick = { onDeleteBranch(b.id) }) {
                                             Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
                                         }
@@ -251,7 +286,7 @@ fun AdminBranchesScreen(
                     SectionHeader(
                         title = "Branch Employee Directory",
                         subtitle = "Direct call option for assigned staff",
-                        trailing = if (activeRole.canAddOrEdit) {
+                        trailing = if (canOwnerAddOrEdit) {
                             {
                                 OutlinedButton(
                                     onClick = { showAddEmp = true },
@@ -314,7 +349,7 @@ fun AdminBranchesScreen(
                                         )
                                     }
                                 }
-                                if (activeRole.role == UserRole.SUPER_ADMIN) {
+                                if (canOwnerSuperAdmin) {
                                     IconButton(onClick = { onDeleteEmployee(e.id) }) {
                                         Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
                                     }
@@ -331,7 +366,7 @@ fun AdminBranchesScreen(
                                     Spacer(Modifier.width(4.dp))
                                     Text("Call", color = EmeraldSuccess)
                                 }
-                                if (activeRole.canAddOrEdit) {
+                                if (canOwnerAddOrEdit) {
                                     Button(
                                         onClick = { editingEmpCred = e },
                                         colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
@@ -358,7 +393,7 @@ fun AdminBranchesScreen(
                     SectionHeader(
                         title = "Departments",
                         subtitle = "${departments.size} configured departments",
-                        trailing = if (activeRole.canAddOrEdit) {
+                        trailing = if (canOwnerAddOrEdit) {
                             {
                                 OutlinedButton(
                                     onClick = { showAddDept = true },
@@ -392,7 +427,7 @@ fun AdminBranchesScreen(
                                     StatusPill(d.code.ifBlank { "DEPT" }, SapphirePrimary, SapphireSoft)
                                     Text(d.name, style = MaterialTheme.typography.titleSmall, color = SlateNavy900)
                                 }
-                                if (activeRole.canAddOrEdit) {
+                                if (canOwnerAddOrEdit) {
                                     IconButton(onClick = { onDeleteDepartment(d.id) }) {
                                         Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
                                     }
@@ -407,7 +442,7 @@ fun AdminBranchesScreen(
                     SectionHeader(
                         title = "Designations",
                         subtitle = "${designations.size} job roles linked to departments",
-                        trailing = if (activeRole.canAddOrEdit) {
+                        trailing = if (canOwnerAddOrEdit) {
                             {
                                 OutlinedButton(
                                     onClick = { showAddDesig = true },
@@ -445,7 +480,7 @@ fun AdminBranchesScreen(
                                         color = SlateMuted
                                     )
                                 }
-                                if (activeRole.canAddOrEdit) {
+                                if (canOwnerAddOrEdit) {
                                     IconButton(onClick = { onDeleteDesignation(ds.id) }) {
                                         Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
                                     }
@@ -499,7 +534,7 @@ fun AdminBranchesScreen(
                                         apkUrl = safe
                                     }
                                 },
-                                enabled = activeRole.role == UserRole.SUPER_ADMIN,
+                                enabled = canOwnerSuperAdmin,
                                 colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert),
                                 modifier = Modifier.fillMaxWidth().testTag("save_sos_settings_button")
                             ) {
@@ -529,89 +564,149 @@ fun AdminBranchesScreen(
                     }
 
                     item {
-                        SectionHeader(
-                            title = "Client & Manager Access Matrix",
-                            subtitle = "Assign View Only, Reports Download, or Branch Add/Edit",
-                            trailing = if (activeRole.role == UserRole.SUPER_ADMIN) {
-                                {
-                                    OutlinedButton(onClick = { showAddRole = true }) {
-                                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Add Role")
-                                    }
-                                }
-                            } else null
-                        )
-                    }
-
-                    items(roles, key = { it.id }) { role ->
-                        val hasCred = role.loginId.isNotBlank() && role.loginPasswordHash.isNotBlank()
-                        ErpCard {
+                        val readyRoleCount = roles.count {
+                            it.loginId.isNotBlank() && it.loginPasswordHash.isNotBlank() && it.loginEnabled &&
+                                (!useCloud || it.activeSessionKey.length == 64)
+                        }
+                        val needSyncRoleCount = roles.count {
+                            it.loginId.isNotBlank() && it.loginPasswordHash.isNotBlank() && it.loginEnabled &&
+                                useCloud && it.activeSessionKey.length != 64
+                        }
+                        ErpCard(
+                            containerColor = Color.White,
+                            borderColor = EmeraldSuccess.copy(alpha = 0.35f)
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(role.name, style = MaterialTheme.typography.titleSmall, color = SlateNavy900)
-                                    Text("${UserRole.fromRaw(role.role).label} · ${role.assignedBranchName}", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
-                                    if (role.phone.isNotBlank()) {
-                                        Text(role.phone, style = MonoCodeStyle, color = SapphirePrimary)
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        StatusPill(
-                                            text = "ID: ${role.loginId.ifBlank { "Not Set" }}",
-                                            color = SapphirePrimary,
-                                            background = SapphireSoft
-                                        )
-                                        StatusPill(
-                                            text = when {
-                                                !hasCred -> "No Password"
-                                                role.loginEnabled -> "Login Active"
-                                                else -> "Disabled"
-                                            },
-                                            color = when {
-                                                !hasCred -> AmberWarning
-                                                role.loginEnabled -> EmeraldSuccess
-                                                else -> CrimsonAlert
-                                            },
-                                            background = when {
-                                                !hasCred -> AmberSoft
-                                                role.loginEnabled -> EmeraldSoft
-                                                else -> CrimsonSoft
-                                            }
-                                        )
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    PickerDropdownField(
-                                        label = "Permission",
-                                        selectedLabel = AccessPermission.fromRaw(role.permission).label,
-                                        items = AccessPermission.entries,
-                                        itemLabel = { it.label },
-                                        onSelect = {
-                                            if (activeRole.role == UserRole.SUPER_ADMIN) {
-                                                onUpdateRolePerm(role.id, it)
-                                            }
-                                        }
+                                Icon(Icons.Outlined.Devices, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(22.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Multi-Device Admin Panel", style = MaterialTheme.typography.titleSmall, color = SlateNavy900)
+                                    Text(
+                                        "$connectedDeviceCount Phone${if (connectedDeviceCount == 1) "" else "s"} Online · $onDutyDeviceCount On Duty · $readyRoleCount Admin ID${if (readyRoleCount == 1) "" else "s"} Synced" +
+                                            if (needSyncRoleCount > 0) " · $needSyncRoleCount Need Re-save" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (needSyncRoleCount > 0) AmberWarning else SlateMuted
                                     )
                                 }
-                                if (activeRole.role == UserRole.SUPER_ADMIN) {
-                                    IconButton(onClick = { onDeleteRole(role.id) }) {
-                                        Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = onOpenEmployeeLogins,
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_open_live_devices_button")
+                            ) {
+                                Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open Live Devices & Employee Logins")
+                            }
+                        }
+                    }
+
+                    if (!isCredentialSession) {
+                        item {
+                            SectionHeader(
+                                title = "Client & Manager Access Matrix",
+                                subtitle = "Assign View Only, Reports Download, or Branch Add/Edit",
+                                trailing = if (canOwnerSuperAdmin) {
+                                    {
+                                        OutlinedButton(
+                                            onClick = { showAddRole = true },
+                                            modifier = Modifier.testTag("add_admin_role_button")
+                                        ) {
+                                            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Add Role")
+                                        }
+                                    }
+                                } else null
+                            )
+                        }
+
+                        items(roles, key = { it.id }) { role ->
+                            val hasCred = role.loginId.isNotBlank() && role.loginPasswordHash.isNotBlank()
+                            val needsResaveForSync = useCloud && hasCred && role.loginEnabled && role.activeSessionKey.length != 64
+                            ErpCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(role.name, style = MaterialTheme.typography.titleSmall, color = SlateNavy900)
+                                        Text("${UserRole.fromRaw(role.role).label} · ${role.assignedBranchName}", style = MaterialTheme.typography.bodySmall, color = SlateMuted)
+                                        if (role.phone.isNotBlank()) {
+                                            Text(role.phone, style = MonoCodeStyle, color = SapphirePrimary)
+                                        }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            StatusPill(
+                                                text = "ID: ${role.loginId.ifBlank { "Not Set" }}",
+                                                color = SapphirePrimary,
+                                                background = SapphireSoft
+                                            )
+                                            StatusPill(
+                                                text = when {
+                                                    !hasCred -> "No Password"
+                                                    !role.loginEnabled -> "Disabled"
+                                                    needsResaveForSync -> "Re-save Pwd to Sync"
+                                                    useCloud && role.activeSessionKey.length == 64 -> "Multi-Device Ready"
+                                                    else -> "Login Active"
+                                                },
+                                                color = when {
+                                                    !hasCred || needsResaveForSync -> AmberWarning
+                                                    role.loginEnabled -> EmeraldSuccess
+                                                    else -> CrimsonAlert
+                                                },
+                                                background = when {
+                                                    !hasCred || needsResaveForSync -> AmberSoft
+                                                    role.loginEnabled -> EmeraldSoft
+                                                    else -> CrimsonSoft
+                                                }
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        PickerDropdownField(
+                                            label = "Permission",
+                                            selectedLabel = AccessPermission.fromRaw(role.permission).label,
+                                            items = AccessPermission.entries,
+                                            itemLabel = { it.label },
+                                            onSelect = {
+                                                if (canOwnerSuperAdmin) {
+                                                    onUpdateRolePerm(role.id, it)
+                                                }
+                                            }
+                                        )
+                                    }
+                                    if (canOwnerSuperAdmin) {
+                                        IconButton(onClick = { onDeleteRole(role.id) }) {
+                                            Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.cd_delete_item), tint = CrimsonAlert)
+                                        }
                                     }
                                 }
-                            }
-                            if (activeRole.role == UserRole.SUPER_ADMIN) {
-                                Spacer(Modifier.height(8.dp))
-                                Button(
-                                    onClick = { editingRoleCred = role },
-                                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth().testTag("role_login_wa_${role.id}")
-                                ) {
-                                    Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (hasCred) "Edit Admin Login / Send WhatsApp" else "Generate Admin Login / Send WhatsApp")
+                                if (canOwnerSuperAdmin) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Button(
+                                        onClick = { editingRoleCred = role },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (needsResaveForSync) AmberWarning else EmeraldSuccess
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth().testTag("role_login_wa_${role.id}")
+                                    ) {
+                                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            when {
+                                                needsResaveForSync -> "Re-save Password for Multi-Device Sync"
+                                                hasCred -> "Edit Admin Login / Send WhatsApp"
+                                                else -> "Generate Admin Login / Send WhatsApp"
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
