@@ -104,7 +104,7 @@ fun onGoogleSignInClicked(
     }
     val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
     if (clientId.isNullOrBlank() || clientId.startsWith("000000000000-placeholder")) {
-        onAuthError("Google Sign-In is not configured in this APK build. Use your Employee ID or Admin Login ID & Password above, or install the Google-configured APK.")
+        onAuthError("This APK was built without Google/Firebase config (placeholder). Download the APK from AI Studio, or add GOOGLE_SERVICES_JSON & DEBUG_KEYSTORE_BASE64 to GitHub Secrets and rebuild.")
         return
     }
 

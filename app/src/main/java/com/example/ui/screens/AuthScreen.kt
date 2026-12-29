@@ -357,7 +357,7 @@ fun AuthScreen(
                                     passwordInput = ""
                                     onCredentialLogin(identity)
                                 }.onFailure { localErr ->
-                                    credError = localErr.message ?: "Invalid credentials."
+                                    credError = "This APK lacks cloud config (placeholder build). Install the APK built from AI Studio or add GOOGLE_SERVICES_JSON & DEBUG_KEYSTORE_BASE64 in GitHub Secrets. (${localErr.message ?: "ID not on device"})"
                                 }
                             } else {
                                 credLoading = true
@@ -461,7 +461,7 @@ fun AuthScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                "Google Sign-In requires the Google-configured APK build. Ask your Admin for the latest link.",
+                                "This APK was built with placeholder Firebase config. Export/build the APK from AI Studio, or add GOOGLE_SERVICES_JSON & DEBUG_KEYSTORE_BASE64 in GitHub Secrets and rebuild.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SapphirePrimary,
                                 modifier = Modifier.padding(10.dp)

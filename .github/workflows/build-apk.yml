@@ -48,7 +48,7 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Ensure google-services.json exists for Google Services plugin
+      - name: Ensure real google-services.json exists for Google Sign-In & Cloud Sync
         shell: bash
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -56,59 +56,32 @@ jobs:
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             echo "Using GOOGLE_SERVICES_JSON from GitHub Actions secret."
             printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r' > app/google-services.json
-            python3 - <<'PY'
+          fi
+
+          if [ ! -f app/google-services.json ]; then
+            echo "::error::app/google-services.json is missing! Add the contents of app/google-services.json as the GOOGLE_SERVICES_JSON secret in GitHub Settings > Secrets and variables > Actions, or build the APK directly from AI Studio."
+            exit 1
+          fi
+
+          python3 - <<'PY'
           import json
           with open("app/google-services.json", "r", encoding="utf-8") as f:
               data = json.load(f)
-          if "project_info" not in data or "client" not in data:
-              raise SystemExit("GOOGLE_SERVICES_JSON secret is missing project_info or client.")
-          print("Validated GOOGLE_SERVICES_JSON for project:", data["project_info"].get("project_id"))
+          project_id = data.get("project_info", {}).get("project_id", "")
+          clients = data.get("client", [])
+          if not project_id or "placeholder" in project_id.lower() or not clients:
+              raise SystemExit("::error::app/google-services.json is a placeholder! Add your real app/google-services.json as the GOOGLE_SERVICES_JSON secret in GitHub Settings > Secrets and variables > Actions.")
+          has_web_client = any(
+              c.get("client_type") == 3 and not str(c.get("client_id", "")).startswith("000000000000-placeholder")
+              for client in clients
+              for c in client.get("oauth_client", [])
+          )
+          if not has_web_client:
+              raise SystemExit("::error::app/google-services.json is missing a valid Web OAuth client (client_type 3) for Google Sign-In.")
+          print("Validated real google-services.json for project:", project_id)
           PY
-          elif [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json missing in repo. Generating CI placeholder so APK builds. Add GOOGLE_SERVICES_JSON secret in GitHub Settings > Secrets and variables > Actions for Google Sign-In and Cloud Sync."
-            cat > app/google-services.json <<'EOF'
-          {
-            "project_info": {
-              "project_number": "000000000000",
-              "project_id": "placeholder-ci-project"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
-                  "android_client_info": {
-                    "package_name": "com.aistudio.atelierfit.qvmxkr"
-                  }
-                },
-                "oauth_client": [
-                  {
-                    "client_id": "000000000000-placeholder.apps.googleusercontent.com",
-                    "client_type": 3
-                  }
-                ],
-                "api_key": [
-                  {
-                    "current_key": "CI_PLACEHOLDER_KEY"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": [
-                      {
-                        "client_id": "000000000000-placeholder.apps.googleusercontent.com",
-                        "client_type": 3
-                      }
-                    ]
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          EOF
-          fi
 
-      - name: Ensure debug keystore exists on runner
+      - name: Ensure signing keystore matches Firebase SHA-1
         shell: bash
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
@@ -120,18 +93,33 @@ jobs:
             echo "Restoring signing keystore from repository debug.keystore.base64."
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            echo "::warning::No DEBUG_KEYSTORE_BASE64 secret or debug.keystore.base64 found; generating a temporary runner keystore. Register its SHA-1 in Firebase Console for Google Sign-In."
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            echo "::error::No signing keystore found! Add the contents of debug.keystore.base64 as the DEBUG_KEYSTORE_BASE64 secret in GitHub Settings > Secrets and variables > Actions so Google Sign-In works in the built APK."
+            exit 1
           fi
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
+
+          SHA1_COLON=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | awk -F'SHA1: ' '/SHA1:/{print $2; exit}' | tr -d '[:space:]')
+          SHA1_HASH=$(printf '%s' "$SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          echo "APK signing SHA-1: $SHA1_COLON"
+
+          python3 - "$SHA1_HASH" <<'PY'
+          import json, sys
+          actual = sys.argv[1]
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          registered = {
+              str(c.get("android_info", {}).get("certificate_hash", "")).replace(":", "").lower()
+              for client in data.get("client", [])
+              for c in client.get("oauth_client", [])
+              if c.get("client_type") == 1
+          }
+          registered.discard("")
+          if registered and actual not in registered:
+              raise SystemExit(
+                  f"::error::Keystore SHA-1 ({actual}) does not match any certificate_hash registered in google-services.json ({sorted(registered)}). "
+                  "Use the matching DEBUG_KEYSTORE_BASE64 secret or register this SHA-1 in Firebase Console."
+              )
+          print("Verified keystore SHA-1 matches google-services.json.")
+          PY
 
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon
