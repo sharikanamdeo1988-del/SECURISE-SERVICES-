@@ -29,12 +29,15 @@ import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CorporateFare
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.MyLocation
@@ -123,6 +126,7 @@ fun AdminBranchesScreen(
     panicAlerts: List<PanicAlert>,
     useCloud: Boolean = false,
     isCredentialSession: Boolean = false,
+    ownerEmail: String = "",
     connectedDeviceCount: Int = 0,
     onDutyDeviceCount: Int = 0,
     onOpenEmployeeLogins: () -> Unit = {},
@@ -314,6 +318,7 @@ fun AdminBranchesScreen(
                             .filter { it.isNotBlank() }
                             .joinToString(" · ")
                         val hasCred = e.loginPasswordHash.isNotBlank()
+                        val empNeedsSync = useCloud && hasCred && e.loginEnabled && e.active && e.activeSessionKey.length != 64
                         ErpCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -324,7 +329,10 @@ fun AdminBranchesScreen(
                                     Text(e.fullName, style = MaterialTheme.typography.titleMedium, color = SlateNavy900)
                                     Text(meta, style = MaterialTheme.typography.bodySmall, color = SlateMuted)
                                     Text(e.phone, style = MonoCodeStyle, color = SapphirePrimary)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
                                         StatusPill(
                                             text = "ID: ${e.employeeCode.ifBlank { "Unset" }}",
                                             color = SapphirePrimary,
@@ -333,17 +341,19 @@ fun AdminBranchesScreen(
                                         StatusPill(
                                             text = when {
                                                 !hasCred -> "No Password"
-                                                e.loginEnabled -> "Login Active"
-                                                else -> "Disabled"
+                                                !e.loginEnabled || !e.active -> "Disabled"
+                                                empNeedsSync -> "Re-save Pwd to Sync"
+                                                useCloud && e.activeSessionKey.length == 64 -> "Multi-Device Ready"
+                                                else -> "Login Active"
                                             },
                                             color = when {
-                                                !hasCred -> AmberWarning
-                                                e.loginEnabled -> EmeraldSuccess
+                                                !hasCred || empNeedsSync -> AmberWarning
+                                                e.loginEnabled && e.active -> EmeraldSuccess
                                                 else -> CrimsonAlert
                                             },
                                             background = when {
-                                                !hasCred -> AmberSoft
-                                                e.loginEnabled -> EmeraldSoft
+                                                !hasCred || empNeedsSync -> AmberSoft
+                                                e.loginEnabled && e.active -> EmeraldSoft
                                                 else -> CrimsonSoft
                                             }
                                         )
@@ -564,6 +574,8 @@ fun AdminBranchesScreen(
                     }
 
                     item {
+                        val superAdminEmail = stringResource(R.string.super_admin_email)
+                        val isPrimaryOwner = !isCredentialSession && ownerEmail.equals(superAdminEmail, ignoreCase = true)
                         val readyRoleCount = roles.count {
                             it.loginId.isNotBlank() && it.loginPasswordHash.isNotBlank() && it.loginEnabled &&
                                 (!useCloud || it.activeSessionKey.length == 64)
@@ -581,20 +593,74 @@ fun AdminBranchesScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Outlined.Devices, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(22.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Multi-Device Admin Panel", style = MaterialTheme.typography.titleSmall, color = SlateNavy900)
+                                Icon(
+                                    if (isPrimaryOwner) Icons.Outlined.VerifiedUser else Icons.Outlined.Devices,
+                                    contentDescription = stringResource(R.string.cd_cloud_database),
+                                    tint = EmeraldSuccess,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            if (isPrimaryOwner) "Primary Super Admin" else "Multi-Device Admin Panel",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = SlateNavy900
+                                        )
+                                        StatusPill(
+                                            text = if (useCloud) "Cloud DB Live" else "Offline",
+                                            color = if (useCloud) EmeraldSuccess else AmberWarning,
+                                            background = if (useCloud) EmeraldSoft else AmberSoft
+                                        )
+                                    }
+                                    if (ownerEmail.isNotBlank()) {
+                                        Text(ownerEmail, style = MonoCodeStyle, color = SapphirePrimary)
+                                    }
                                     Text(
-                                        "$connectedDeviceCount Phone${if (connectedDeviceCount == 1) "" else "s"} Online · $onDutyDeviceCount On Duty · $readyRoleCount Admin ID${if (readyRoleCount == 1) "" else "s"} Synced" +
+                                        "${branches.size} Branch${if (branches.size == 1) "" else "es"} · ${employees.size} Staff · $connectedDeviceCount Phone${if (connectedDeviceCount == 1) "" else "s"} Online · $onDutyDeviceCount On Duty · $readyRoleCount Admin ID${if (readyRoleCount == 1) "" else "s"} Synced" +
                                             if (needSyncRoleCount > 0) " · $needSyncRoleCount Need Re-save" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (needSyncRoleCount > 0) AmberWarning else SlateMuted
                                     )
                                 }
                             }
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    if (useCloud) Icons.Outlined.CloudDone else Icons.Outlined.CloudOff,
+                                    contentDescription = null,
+                                    tint = if (useCloud) EmeraldSuccess else AmberWarning,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    if (useCloud) "Every ID & Password created here syncs to Cloud Firestore for all employee phones."
+                                    else "Offline mode: connect with Google Sign-In to sync across employee phones.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SlateMuted
+                                )
+                            }
+                            if (canOwnerAddOrEdit) {
+                                Spacer(Modifier.height(10.dp))
+                                Button(
+                                    onClick = { showAddEmp = true },
+                                    colors = ButtonDefaults.buttonColors(containerColor = SapphirePrimary),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("super_admin_create_emp_login_button")
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Create Employee ID & Password")
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = onOpenEmployeeLogins,
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_open_live_devices_button")
                             ) {
                                 Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(16.dp))

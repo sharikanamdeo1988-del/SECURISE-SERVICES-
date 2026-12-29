@@ -519,6 +519,13 @@ fun AuthScreen(
                     }
 
                     Text(
+                        stringResource(R.string.auth_super_admin_hint, stringResource(R.string.super_admin_email)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SapphirePrimary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Text(
                         "Protected access: Sign in with your Google account or authorized ID & Password.",
                         style = MaterialTheme.typography.labelSmall,
                         color = SlateMuted,

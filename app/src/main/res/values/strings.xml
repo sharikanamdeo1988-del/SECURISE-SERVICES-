@@ -39,4 +39,7 @@
     <string name="cd_preview_id_card">View Employee ID card</string>
     <string name="cd_clear_signature">Clear signature</string>
     <string name="cd_add_entry">Add new entry</string>
+    <string name="cd_cloud_database">Cloud database status</string>
+    <string name="super_admin_email" translatable="false">adarshnamdeo1987@gmail.com</string>
+    <string name="auth_super_admin_hint">Super Admin Owner: Sign in with Google as %1$s to manage the database and create employee logins.</string>
 </resources>
