@@ -65,8 +65,8 @@ jobs:
 
           python3 - <<'PY'
           import json
-          with open("app/google-services.json", "r", encoding="utf-8") as f:
-              data = json.load(f)
+          with open("app/google-services.json", "r", encoding="utf-8-sig") as f:
+              data = json.loads(f.read().strip())
           project_id = data.get("project_info", {}).get("project_id", "")
           clients = data.get("client", [])
           if not project_id or "placeholder" in project_id.lower() or not clients:
@@ -97,7 +97,7 @@ jobs:
             exit 1
           fi
 
-          SHA1_COLON=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | awk -F'SHA1: ' '/SHA1:/{print $2; exit}' | tr -d '[:space:]')
+          SHA1_COLON=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA-?1:" | head -n1 | sed -E 's/.*SHA-?1:[[:space:]]*//' | tr -d '[:space:]')
           SHA1_HASH=$(printf '%s' "$SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')
           echo "APK signing SHA-1: $SHA1_COLON"
 
