@@ -307,6 +307,62 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["triggeredBy", "roleLabel", "branchName", "emergencyPhone", "triggeredAtMs", "createdAt"]
+    },
+    "OrgSyncMeta": {
+      "title": "OrgSyncMeta",
+      "description": "Maps a 256-bit sync channelId to its Google-signed-in Owner UID",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "orgName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "orgName", "createdAt", "updatedAt"]
+    },
+    "DeviceSessionBinding": {
+      "title": "DeviceSessionBinding",
+      "description": "Exact credential-hash keyed session pointer returning channelId without storing passwords or hashes",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "entityId": { "type": "string" },
+        "loginId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "isAdminPortal": { "type": "boolean" },
+        "role": { "type": "string" },
+        "permission": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "orgName": { "type": "string" },
+        "apkDownloadUrl": { "type": "string" },
+        "channelId": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "entityId", "loginId", "displayName", "isAdminPortal", "role", "permission", "branchId", "branchName", "orgName", "channelId", "enabled", "createdAt", "updatedAt"]
+    },
+    "EmployeeDeviceSession": {
+      "title": "EmployeeDeviceSession",
+      "description": "Live connected phone heartbeat and on-duty presence for the Admin multi-device monitor",
+      "type": "object",
+      "properties": {
+        "entityId": { "type": "string" },
+        "loginId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string" },
+        "branchId": { "type": "string" },
+        "branchName": { "type": "string" },
+        "deviceModel": { "type": "string" },
+        "lastSeenMs": { "type": "number" },
+        "onDuty": { "type": "boolean" },
+        "lastAction": { "type": "string" },
+        "sessionActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entityId", "loginId", "displayName", "role", "branchId", "branchName", "lastSeenMs", "onDuty", "sessionActive", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -324,6 +380,10 @@
     "/users/{userId}/gatePasses/{passId}": { "schema": { "$ref": "#/entities/GatePass" }, "description": "Gate passes & visitors" },
     "/users/{userId}/vehicles/{vehicleId}": { "schema": { "$ref": "#/entities/RegisteredVehicle" }, "description": "Authorized vehicles" },
     "/users/{userId}/onboarding/{onboardingId}": { "schema": { "$ref": "#/entities/OnboardingRecord" }, "description": "Pre-onboarding records" },
-    "/users/{userId}/panicAlerts/{alertId}": { "schema": { "$ref": "#/entities/PanicAlert" }, "description": "SOS panic alerts" }
+    "/users/{userId}/panicAlerts/{alertId}": { "schema": { "$ref": "#/entities/PanicAlert" }, "description": "SOS panic alerts" },
+    "/orgSyncMeta/{channelId}": { "schema": { "$ref": "#/entities/OrgSyncMeta" }, "description": "Owner-only mapping of 256-bit sync channelId" },
+    "/deviceSessions/{sessionKey}": { "schema": { "$ref": "#/entities/DeviceSessionBinding" }, "description": "Zero-list password-bound org channel pointer" },
+    "/orgSync/{channelId}/employeeSessions/{sessionDocId}": { "schema": { "$ref": "#/entities/EmployeeDeviceSession" }, "description": "Live connected employee phone presence" },
+    "/orgSync/{channelId}/{collection}/{docId}": { "description": "Live multi-device org workspace; master collections read-only for employees, deletes owner-only" }
   }
 }

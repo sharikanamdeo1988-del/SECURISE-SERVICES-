@@ -28,6 +28,7 @@ interface ErpDataSource {
     fun observePayslips(): Flow<List<PayslipRecord>>
     fun observeRegularizations(): Flow<List<AttendanceRegularization>>
     fun observeLeaveRequests(): Flow<List<LeaveRequest>>
+    fun observeDeviceSessions(): Flow<List<EmployeeDeviceSession>>
 
     suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String, apkDownloadUrl: String = ""): Result<Unit>
     suspend fun addDepartment(d: Department): Result<Unit>
@@ -36,23 +37,25 @@ interface ErpDataSource {
     suspend fun deleteDesignation(id: String): Result<Unit>
     suspend fun addBranch(b: Branch): Result<Unit>
     suspend fun deleteBranch(id: String): Result<Unit>
-    suspend fun addAccessRole(r: AccessRole): Result<Unit>
+    suspend fun addAccessRole(r: AccessRole, rawPassword: String? = null): Result<Unit>
     suspend fun updateAccessRolePermission(id: String, permission: AccessPermission): Result<Unit>
     suspend fun updateAccessRoleCredentials(
         id: String,
         loginId: String,
         phone: String,
         passwordHash: String?,
-        loginEnabled: Boolean
+        loginEnabled: Boolean,
+        rawPassword: String? = null
     ): Result<Unit>
     suspend fun deleteAccessRole(id: String): Result<Unit>
-    suspend fun addEmployee(e: Employee): Result<Unit>
+    suspend fun addEmployee(e: Employee, rawPassword: String? = null): Result<Unit>
     suspend fun updateEmployeeCredentials(
         id: String,
         employeeCode: String,
         phone: String,
         passwordHash: String?,
-        loginEnabled: Boolean
+        loginEnabled: Boolean,
+        rawPassword: String? = null
     ): Result<Unit>
     suspend fun deleteEmployee(id: String): Result<Unit>
     suspend fun addShift(s: WorkShift): Result<Unit>
@@ -171,6 +174,19 @@ interface ErpDataSource {
         note: String = ""
     ): Result<Unit>
     suspend fun deleteLeaveRequest(id: String): Result<Unit>
+    suspend fun reportDevicePresence(
+        entityId: String,
+        loginId: String,
+        displayName: String,
+        role: String,
+        branchId: String,
+        branchName: String,
+        deviceModel: String,
+        onDuty: Boolean,
+        lastAction: String,
+        sessionActive: Boolean = true
+    ): Result<Unit>
+    suspend fun deleteDeviceSession(id: String): Result<Unit>
     suspend fun syncLoginDirectory(
         orgName: String,
         apkDownloadUrl: String,

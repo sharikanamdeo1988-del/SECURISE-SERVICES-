@@ -32,6 +32,8 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
+import com.example.data.UserRole
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.EditCalendar
@@ -86,6 +88,7 @@ import com.example.data.AttendanceRegularization
 import com.example.data.AttendanceStatus
 import com.example.data.Branch
 import com.example.data.ComplaintTicket
+import com.example.data.EmployeeDeviceSession
 import com.example.data.GatePass
 import com.example.data.LeaveRequest
 import com.example.data.OnboardingRecord
@@ -144,6 +147,8 @@ fun HomeDashboardScreen(
     complaintTickets: List<ComplaintTicket>,
     payslips: List<PayslipRecord>,
     panicAlerts: List<PanicAlert>,
+    deviceSessions: List<EmployeeDeviceSession> = emptyList(),
+    isCredentialSession: Boolean = false,
     isSeeding: Boolean,
     onSeedStarter: () -> Unit,
     onNavigate: (ErpNavTarget) -> Unit,
@@ -213,6 +218,10 @@ fun HomeDashboardScreen(
         it.status == TicketStatus.OPEN.name || it.status == TicketStatus.ASSIGNED.name || it.status == TicketStatus.IN_PROGRESS.name
     }
 
+    val canSwitchRole = !isCredentialSession || activeRole.role == UserRole.SUPER_ADMIN
+    val activeDevices = remember(deviceSessions) { deviceSessions.filter { it.sessionActive } }
+    val onDutyDevicesCount = remember(activeDevices) { activeDevices.count { it.onDuty } }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(Color(0xFFF6F8FC)),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -230,7 +239,7 @@ fun HomeDashboardScreen(
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(SlateNavy900)
-                        .clickable(onClick = onOpenRoleSwitcher),
+                        .clickable(enabled = canSwitchRole, onClick = onOpenRoleSwitcher),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -240,7 +249,7 @@ fun HomeDashboardScreen(
                     )
                 }
                 Column(
-                    modifier = Modifier.weight(1f).clickable(onClick = onOpenRoleSwitcher)
+                    modifier = Modifier.weight(1f).clickable(enabled = canSwitchRole, onClick = onOpenRoleSwitcher)
                 ) {
                     Text(greeting, style = MaterialTheme.typography.bodyMedium, color = SlateMuted)
                     Text(
@@ -311,6 +320,48 @@ fun HomeDashboardScreen(
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(if (isSeeding) "Setting up..." else "Load Starter Setup")
+                    }
+                }
+            }
+        }
+
+        // Live Multi-User Monitor pill card for Admin / Owner
+        if (canSwitchRole && useCloud) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = SurfaceWhite,
+                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onNavigate(ErpNavTarget.EMPLOYEE_LOGINS) }
+                        .testTag("home_live_device_monitor_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFFDCFCE7)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.Devices, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(19.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Live Multi-User Monitor",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = SlateNavy900
+                            )
+                            Text(
+                                "${activeDevices.size} Device${if (activeDevices.size == 1) "" else "s"} Connected · $onDutyDevicesCount On Duty Now",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = EmeraldSuccess
+                            )
+                        }
+                        Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "Open device monitor", tint = SlateMuted, modifier = Modifier.size(18.dp))
                     }
                 }
             }

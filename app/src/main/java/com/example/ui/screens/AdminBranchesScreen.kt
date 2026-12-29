@@ -121,12 +121,12 @@ fun AdminBranchesScreen(
     onDeleteDesignation: (String) -> Unit,
     onAddBranch: (Branch) -> Unit,
     onDeleteBranch: (String) -> Unit,
-    onAddRole: (AccessRole) -> Unit,
+    onAddRole: (AccessRole, String?) -> Unit,
     onUpdateRolePerm: (String, AccessPermission) -> Unit,
-    onUpdateRoleCredentials: (id: String, loginId: String, phone: String, passwordHash: String?, loginEnabled: Boolean) -> Unit,
+    onUpdateRoleCredentials: (id: String, loginId: String, phone: String, passwordHash: String?, loginEnabled: Boolean, rawPassword: String?) -> Unit,
     onDeleteRole: (String) -> Unit,
-    onAddEmployee: (Employee) -> Unit,
-    onUpdateEmployeeCredentials: (id: String, employeeCode: String, phone: String, passwordHash: String?, loginEnabled: Boolean) -> Unit,
+    onAddEmployee: (Employee, String?) -> Unit,
+    onUpdateEmployeeCredentials: (id: String, employeeCode: String, phone: String, passwordHash: String?, loginEnabled: Boolean, rawPassword: String?) -> Unit,
     onDeleteEmployee: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -875,7 +875,8 @@ fun AdminBranchesScreen(
                         loginPasswordHash = hash,
                         loginEnabled = true,
                         passwordUpdatedAtMs = System.currentTimeMillis()
-                    )
+                    ),
+                    cleanPwd
                 )
                 if (sendWa) {
                     ExternalActions.sendEmployeeCredentialsViaWhatsApp(
@@ -1022,7 +1023,8 @@ fun AdminBranchesScreen(
                         loginPasswordHash = hash,
                         loginEnabled = true,
                         passwordUpdatedAtMs = System.currentTimeMillis()
-                    )
+                    ),
+                    cleanPwd
                 )
                 if (sendWa) {
                     ExternalActions.sendAdminCredentialsViaWhatsApp(
@@ -1152,7 +1154,7 @@ fun AdminBranchesScreen(
                         updatedApkUrl
                     )
                 }
-                onUpdateEmployeeCredentials(emp.id, newId, newPhone, hash, enabled)
+                onUpdateEmployeeCredentials(emp.id, newId, newPhone, hash, enabled, rawPwd)
                 if (sendWa && !rawPwd.isNullOrBlank()) {
                     ExternalActions.sendEmployeeCredentialsViaWhatsApp(
                         context = context,
@@ -1201,7 +1203,7 @@ fun AdminBranchesScreen(
                         updatedApkUrl
                     )
                 }
-                onUpdateRoleCredentials(r.id, newId, newPhone, hash, enabled)
+                onUpdateRoleCredentials(r.id, newId, newPhone, hash, enabled, rawPwd)
                 if (sendWa && !rawPwd.isNullOrBlank()) {
                     ExternalActions.sendAdminCredentialsViaWhatsApp(
                         context = context,

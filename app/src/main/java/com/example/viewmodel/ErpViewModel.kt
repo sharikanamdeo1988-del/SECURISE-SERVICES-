@@ -16,6 +16,7 @@ import com.example.data.ComplaintTicket
 import com.example.data.Department
 import com.example.data.Designation
 import com.example.data.Employee
+import com.example.data.EmployeeDeviceSession
 import com.example.data.ErpDataSource
 import com.example.data.GatePass
 import com.example.data.LeaveRequest
@@ -100,6 +101,7 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
     val payslips: StateFlow<List<PayslipRecord>> = repo.observePayslips().safeState(emptyList())
     val regularizations: StateFlow<List<AttendanceRegularization>> = repo.observeRegularizations().safeState(emptyList())
     val leaveRequests: StateFlow<List<LeaveRequest>> = repo.observeLeaveRequests().safeState(emptyList())
+    val deviceSessions: StateFlow<List<EmployeeDeviceSession>> = repo.observeDeviceSessions().safeState(emptyList())
 
     fun clearMessage() { _message.value = null }
     fun showMessage(text: String) { _message.value = text }
@@ -190,7 +192,8 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
     fun addBranch(b: Branch) = runMutation("Branch added.") { repo.addBranch(b) }
     fun deleteBranch(id: String) = runMutation("Branch removed.") { repo.deleteBranch(id) }
 
-    fun addAccessRole(r: AccessRole) = runMutation("Access role & login credentials saved.") { repo.addAccessRole(r) }
+    fun addAccessRole(r: AccessRole, rawPassword: String? = null) =
+        runMutation("Access role & login credentials saved.") { repo.addAccessRole(r, rawPassword) }
     fun updateAccessRolePermission(id: String, perm: AccessPermission) =
         runMutation("Permission updated to ${perm.label}.") { repo.updateAccessRolePermission(id, perm) }
     fun updateAccessRoleCredentials(
@@ -198,23 +201,46 @@ class ErpViewModel(private val repo: ErpDataSource) : ViewModel() {
         loginId: String,
         phone: String,
         passwordHash: String?,
-        loginEnabled: Boolean
+        loginEnabled: Boolean,
+        rawPassword: String? = null
     ) = runMutation("Admin login credentials updated.") {
-        repo.updateAccessRoleCredentials(id, loginId, phone, passwordHash, loginEnabled)
+        repo.updateAccessRoleCredentials(id, loginId, phone, passwordHash, loginEnabled, rawPassword)
     }
     fun deleteAccessRole(id: String) = runMutation("Access role removed.") { repo.deleteAccessRole(id) }
 
-    fun addEmployee(e: Employee) = runMutation("Employee & login credentials saved.") { repo.addEmployee(e) }
+    fun addEmployee(e: Employee, rawPassword: String? = null) =
+        runMutation("Employee & login credentials saved.") { repo.addEmployee(e, rawPassword) }
     fun updateEmployeeCredentials(
         id: String,
         employeeCode: String,
         phone: String,
         passwordHash: String?,
-        loginEnabled: Boolean
+        loginEnabled: Boolean,
+        rawPassword: String? = null
     ) = runMutation("Employee login credentials updated.") {
-        repo.updateEmployeeCredentials(id, employeeCode, phone, passwordHash, loginEnabled)
+        repo.updateEmployeeCredentials(id, employeeCode, phone, passwordHash, loginEnabled, rawPassword)
     }
     fun deleteEmployee(id: String) = runMutation("Employee removed.") { repo.deleteEmployee(id) }
+
+    fun reportDevicePresence(session: EmployeeDeviceSession) {
+        viewModelScope.launch {
+            repo.reportDevicePresence(
+                entityId = session.entityId.ifBlank { session.id },
+                loginId = session.loginId,
+                displayName = session.displayName,
+                role = session.role,
+                branchId = session.branchId,
+                branchName = session.branchName,
+                deviceModel = session.deviceModel,
+                onDuty = session.onDuty,
+                lastAction = session.lastAction,
+                sessionActive = session.sessionActive
+            )
+        }
+    }
+
+    fun deleteDeviceSession(id: String) =
+        runMutation("Device session removed.") { repo.deleteDeviceSession(id) }
 
     fun addShift(s: WorkShift) = runMutation("Shift saved.") { repo.addShift(s) }
     fun deleteShift(id: String) = runMutation("Shift removed.") { repo.deleteShift(id) }

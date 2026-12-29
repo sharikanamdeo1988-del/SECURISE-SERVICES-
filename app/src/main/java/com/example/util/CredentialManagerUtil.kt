@@ -29,6 +29,27 @@ object CredentialManagerUtil {
         return "${prefix}_$sanitized".take(70)
     }
 
+    /** Generates an unguessable 256-bit random hex channel ID (64 lowercase hex chars). */
+    fun generateChannelId(): String {
+        val bytes = ByteArray(32).also { random.nextBytes(it) }
+        return toHex(bytes)
+    }
+
+    /**
+     * Derives a one-way 64-char hex lookup key from the exact Login ID and exact Password.
+     * Cannot be computed without knowing the password, so it safely guards /deviceSessions/{key}
+     * without storing plaintext passwords in the database.
+     */
+    fun deviceSessionKey(loginId: String, rawPassword: String, isAdminPortal: Boolean): String {
+        val normId = loginId.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9\\-]"), "")
+        val normPwd = rawPassword.trim()
+        if (normId.isEmpty() || normPwd.isEmpty()) return ""
+        val portal = if (isAdminPortal) "adm" else "emp"
+        val material = "sg_session_v1|$portal|$normId|$normPwd".toByteArray(Charsets.UTF_8)
+        val digest = MessageDigest.getInstance("SHA-256").digest(material)
+        return toHex(digest)
+    }
+
     fun generateEmployeeId(fullName: String, sequenceHint: Int = 1): String {
         val initials = fullName
             .trim()

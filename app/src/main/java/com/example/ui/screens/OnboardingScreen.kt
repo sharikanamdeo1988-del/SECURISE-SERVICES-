@@ -88,8 +88,8 @@ fun OnboardingScreen(
     records: List<OnboardingRecord>,
     onSubmit: (OnboardingRecord) -> Unit,
     onUpdateStatus: (OnboardingRecord, OnboardingStatus, String, String) -> Unit,
-    onCreateEmployee: (Employee) -> Unit,
-    onUpdateEmployeeCredentials: (Employee, String, String, String?, Boolean) -> Unit,
+    onCreateEmployee: (Employee, String?) -> Unit,
+    onUpdateEmployeeCredentials: (Employee, String, String, String?, Boolean, String?) -> Unit,
     onDelete: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -491,7 +491,7 @@ fun OnboardingScreen(
                 credentialRecord = null
                 val finalApk = updatedApkUrl.ifBlank { apkDownloadUrl }
                 if (matchedEmp != null) {
-                    onUpdateEmployeeCredentials(matchedEmp, newId, newPhone, pwdHash, enabled)
+                    onUpdateEmployeeCredentials(matchedEmp, newId, newPhone, pwdHash, enabled, rawPwd)
                 } else {
                     onCreateEmployee(
                         Employee(
@@ -508,7 +508,8 @@ fun OnboardingScreen(
                             loginPasswordHash = pwdHash.orEmpty(),
                             loginEnabled = enabled,
                             passwordUpdatedAtMs = if (!pwdHash.isNullOrBlank()) System.currentTimeMillis() else 0L
-                        )
+                        ),
+                        rawPwd
                     )
                 }
                 if (sendWa && !rawPwd.isNullOrBlank()) {

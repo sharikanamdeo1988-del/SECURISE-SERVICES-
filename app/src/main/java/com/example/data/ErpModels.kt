@@ -155,6 +155,7 @@ data class OrgSettings(
     val emergencyPhone: String = "",
     val emergencyLabel: String = "Control Room Helpline",
     val apkDownloadUrl: String = "",
+    val syncChannelId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -209,6 +210,7 @@ data class AccessRole(
     val assignedBranchName: String = "All Branches",
     val loginId: String = "",
     val loginPasswordHash: String = "",
+    val activeSessionKey: String = "",
     val loginEnabled: Boolean = true,
     val passwordUpdatedAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -231,8 +233,28 @@ data class Employee(
     val shiftName: String = "",
     val active: Boolean = true,
     val loginPasswordHash: String = "",
+    val activeSessionKey: String = "",
     val loginEnabled: Boolean = true,
     val passwordUpdatedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class EmployeeDeviceSession(
+    @DocumentId val id: String = "",
+    val entityId: String = "",
+    val loginId: String = "",
+    val displayName: String = "",
+    val role: String = UserRole.EMPLOYEE.name,
+    val branchId: String = "",
+    val branchName: String = "",
+    val deviceModel: String = "",
+    val lastSeenMs: Long = 0L,
+    val onDuty: Boolean = false,
+    val lastAction: String = "",
+    val sessionActive: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

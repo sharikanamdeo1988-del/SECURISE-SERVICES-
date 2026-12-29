@@ -181,3 +181,140 @@ test("Invalid shadow fields, future timestamps, and immutable field mutation are
     db.collection(`users/${ALICE}/panicAlerts`).doc("p1").update({ alertNote: "Tampered" })
   );
 });
+
+const CHANNEL_ID = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+const SESSION_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+test("orgSyncMeta is strictly owner-only and non-listable", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+  const ts = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("orgSyncMeta").doc(CHANNEL_ID).set({
+      ownerUid: ALICE,
+      orgName: "ShiftGuard ERP",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("orgSyncMeta").doc(CHANNEL_ID).get());
+  await assertFails(aliceDb.collection("orgSyncMeta").get());
+  await assertFails(bobDb.collection("orgSyncMeta").doc(CHANNEL_ID).get());
+  await assertFails(anonDb.collection("orgSyncMeta").doc(CHANNEL_ID).get());
+  await assertFails(
+    bobDb.collection("orgSyncMeta").doc(CHANNEL_ID).update({ orgName: "Hacked", updatedAt: new Date(Date.now() - 1000) })
+  );
+});
+
+test("deviceSessions supports single-doc get by 64-hex key, blocks list, and restricts writes to Owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+  const ts = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("orgSyncMeta").doc(CHANNEL_ID).set({
+      ownerUid: ALICE,
+      orgName: "ShiftGuard ERP",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  const sessionPayload = {
+    ownerUid: ALICE,
+    entityId: "emp_1",
+    loginId: "EMP-1001",
+    displayName: "Ravi Kumar",
+    isAdminPortal: false,
+    role: "EMPLOYEE",
+    permission: "BRANCH_EDITOR",
+    branchId: "br_1",
+    branchName: "HQ",
+    orgName: "ShiftGuard ERP",
+    apkDownloadUrl: "",
+    channelId: CHANNEL_ID,
+    enabled: true,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  await assertSucceeds(aliceDb.collection("deviceSessions").doc(SESSION_KEY).set(sessionPayload));
+  await assertSucceeds(anonDb.collection("deviceSessions").doc(SESSION_KEY).get());
+  await assertFails(anonDb.collection("deviceSessions").get());
+  await assertFails(bobDb.collection("deviceSessions").doc(SESSION_KEY).update({ enabled: false, updatedAt: new Date(Date.now() - 1000) }));
+  await assertFails(anonDb.collection("deviceSessions").doc(SESSION_KEY).delete());
+});
+
+test("orgSync strips password hashes from employees, keeps master read-only, and restricts deletes to Owner", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const empDb = testEnv.unauthenticatedContext().firestore();
+  const ts = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("orgSyncMeta").doc(CHANNEL_ID).set({
+      ownerUid: ALICE,
+      orgName: "ShiftGuard ERP",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Reject loginPasswordHash & activeSessionKey on public orgSync employees roster
+  await assertFails(
+    aliceDb.collection(`orgSync/${CHANNEL_ID}/employees`).doc("emp_bad").set({
+      employeeCode: "EMP-1001",
+      fullName: "Ravi",
+      designation: "Guard",
+      phone: "9999999999",
+      branchId: "br_1",
+      branchName: "HQ",
+      active: true,
+      loginPasswordHash: "pbkdf2$secret",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Clean public roster record succeeds
+  await assertSucceeds(
+    aliceDb.collection(`orgSync/${CHANNEL_ID}/employees`).doc("emp_1").set({
+      employeeCode: "EMP-1001",
+      fullName: "Ravi",
+      designation: "Guard",
+      phone: "9999999999",
+      branchId: "br_1",
+      branchName: "HQ",
+      active: true,
+      loginEnabled: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(empDb.collection(`orgSync/${CHANNEL_ID}/employees`).get());
+  await assertFails(empDb.collection(`orgSync/${CHANNEL_ID}/employees`).doc("emp_1").delete());
+
+  // Employee device can report live presence & punch attendance, but cannot delete
+  await assertSucceeds(
+    empDb.collection(`orgSync/${CHANNEL_ID}/employeeSessions`).doc("emp_1").set({
+      entityId: "emp_1",
+      loginId: "EMP-1001",
+      displayName: "Ravi",
+      role: "EMPLOYEE",
+      branchId: "br_1",
+      branchName: "HQ",
+      deviceModel: "Pixel 8",
+      lastSeenMs: Date.now() - 1000,
+      onDuty: true,
+      lastAction: "On Duty (Punched In)",
+      sessionActive: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(empDb.collection(`orgSync/${CHANNEL_ID}/employeeSessions`).doc("emp_1").delete());
+  await assertSucceeds(aliceDb.collection(`orgSync/${CHANNEL_ID}/employeeSessions`).doc("emp_1").delete());
+});
+

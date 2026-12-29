@@ -346,38 +346,57 @@ fun AuthScreen(
                                 return@Button
                             }
                             errorMessage = null
-                            val localResult = LoginDirectoryCache.authenticate(
-                                context = context,
-                                loginId = cleanId,
-                                rawPassword = cleanPwd,
-                                isAdminPortal = isAdminPortal
-                            )
-                            localResult.onSuccess { identity ->
-                                credError = null
-                                passwordInput = ""
-                                onCredentialLogin(identity)
-                            }.onFailure { localErr ->
-                                if (isPlaceholderConfig) {
-                                    credError = localErr.message ?: "Invalid credentials."
-                                } else {
-                                    credLoading = true
+                            if (isPlaceholderConfig) {
+                                LoginDirectoryCache.authenticate(
+                                    context = context,
+                                    loginId = cleanId,
+                                    rawPassword = cleanPwd,
+                                    isAdminPortal = isAdminPortal
+                                ).onSuccess { identity ->
                                     credError = null
-                                    scope.launch {
-                                        val dbId = context.getString(R.string.firestore_database_id)
-                                        LoginDirectoryCache.authenticateRemote(
-                                            context = context,
-                                            databaseId = dbId,
-                                            loginId = cleanId,
-                                            rawPassword = cleanPwd,
-                                            isAdminPortal = isAdminPortal
-                                        ).onSuccess { identity ->
-                                            credLoading = false
+                                    passwordInput = ""
+                                    onCredentialLogin(identity)
+                                }.onFailure { localErr ->
+                                    credError = localErr.message ?: "Invalid credentials."
+                                }
+                            } else {
+                                credLoading = true
+                                credError = null
+                                scope.launch {
+                                    val dbId = context.getString(R.string.firestore_database_id)
+                                    LoginDirectoryCache.authenticateRemote(
+                                        context = context,
+                                        databaseId = dbId,
+                                        loginId = cleanId,
+                                        rawPassword = cleanPwd,
+                                        isAdminPortal = isAdminPortal
+                                    ).onSuccess { identity ->
+                                        credLoading = false
+                                        credError = null
+                                        passwordInput = ""
+                                        onCredentialLogin(identity)
+                                    }.onFailure { remoteErr ->
+                                        val msg = remoteErr.message.orEmpty()
+                                        val isAuthRejection = msg.contains("Wrong", ignoreCase = true) ||
+                                            msg.contains("disabled", ignoreCase = true) ||
+                                            msg.contains("not found", ignoreCase = true) ||
+                                            msg.contains("re-save", ignoreCase = true) ||
+                                            msg.contains("Reset", ignoreCase = true)
+                                        val cachedFallback = if (!isAuthRejection) {
+                                            LoginDirectoryCache.authenticate(
+                                                context = context,
+                                                loginId = cleanId,
+                                                rawPassword = cleanPwd,
+                                                isAdminPortal = isAdminPortal
+                                            ).getOrNull()?.takeIf { it.channelId.length == 64 }
+                                        } else null
+                                        credLoading = false
+                                        if (cachedFallback != null) {
                                             credError = null
                                             passwordInput = ""
-                                            onCredentialLogin(identity)
-                                        }.onFailure { remoteErr ->
-                                            credLoading = false
-                                            credError = remoteErr.message ?: localErr.message ?: "Invalid credentials."
+                                            onCredentialLogin(cachedFallback)
+                                        } else {
+                                            credError = msg.ifBlank { "Unable to verify login. Check internet connection." }
                                         }
                                     }
                                 }

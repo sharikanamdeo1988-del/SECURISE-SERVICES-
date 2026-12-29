@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -86,10 +87,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.isPlaceholderWebClientId
 import com.example.auth.performSignOut
 import com.example.data.AccessPermission
 import com.example.data.ActiveSessionRole
 import com.example.data.AppMode
+import com.example.data.EmployeeDeviceSession
 import com.example.data.ErpRepository
 import com.example.data.LocalErpDataSource
 import com.example.data.UserRole
@@ -202,17 +205,32 @@ private fun ShiftGuardRoot() {
         }
     }
 
+    val isPlaceholderConfig = remember(context) { isPlaceholderWebClientId(context) }
+
+    LaunchedEffect(credentialIdentity, isPlaceholderConfig) {
+        val c = credentialIdentity
+        if (c != null && !isPlaceholderConfig && c.channelId.length != 64) {
+            // Clear stale local-only pre-sync sessions so user re-logs in once and connects live to the cloud org.
+            LoginDirectoryCache.clearActiveSession(context)
+            credentialIdentity = null
+        }
+    }
+
     val user = currentUser
     val cred = credentialIdentity
     when {
-        cred != null -> {
+        cred != null && (cred.channelId.length == 64 || isPlaceholderConfig) -> {
             val mappedRole = UserRole.fromRaw(cred.role)
             val mappedPerm = AccessPermission.fromRaw(cred.permission)
             val targetMode = if (cred.isAdminPortal) AppMode.ADMIN else AppMode.EMPLOYEE
-            key("cred_${cred.loginId}_${cred.isAdminPortal}") {
+            val credUseCloud = cred.channelId.length == 64 && !isPlaceholderConfig
+            key("cred_${cred.loginId}_${cred.isAdminPortal}_${cred.channelId.take(8)}") {
                 ErpAppShell(
-                    sessionKey = "cred_${cred.loginId}_${cred.isAdminPortal}",
-                    useCloud = false,
+                    sessionKey = "cred_${cred.loginId}_${cred.isAdminPortal}_${cred.channelId.take(8)}",
+                    useCloud = credUseCloud,
+                    isCredentialSession = true,
+                    sessionChannelId = cred.channelId.takeIf { it.length == 64 },
+                    credentialIdentity = cred,
                     userDisplayName = "${cred.displayName} (${cred.loginId})",
                     initialModeOverride = targetMode,
                     initialRoleOverride = ActiveSessionRole(
@@ -238,6 +256,9 @@ private fun ShiftGuardRoot() {
                 ErpAppShell(
                     sessionKey = "cloud_${user.uid}",
                     useCloud = true,
+                    isCredentialSession = false,
+                    sessionChannelId = null,
+                    credentialIdentity = null,
                     userDisplayName = user.displayName?.takeIf { it.isNotBlank() } ?: user.email ?: "Admin",
                     initialModeOverride = null,
                     initialRoleOverride = null,
@@ -270,6 +291,9 @@ private fun ShiftGuardRoot() {
 private fun ErpAppShell(
     sessionKey: String,
     useCloud: Boolean,
+    isCredentialSession: Boolean = false,
+    sessionChannelId: String? = null,
+    credentialIdentity: CachedLoginIdentity? = null,
     userDisplayName: String,
     initialModeOverride: AppMode? = null,
     initialRoleOverride: ActiveSessionRole? = null,
@@ -288,7 +312,11 @@ private fun ErpAppShell(
                 val dataSource = if (useCloud) {
                     val dbId = app.getString(R.string.firestore_database_id)
                     val db = FirebaseFirestore.getInstance(dbId)
-                    ErpRepository(db)
+                    ErpRepository(
+                        db = db,
+                        sessionChannelId = sessionChannelId,
+                        isCredentialSession = isCredentialSession
+                    )
                 } else {
                     LocalErpDataSource(app)
                 }
@@ -328,10 +356,65 @@ private fun ErpAppShell(
     val payslips by vm.payslips.collectAsStateWithLifecycle()
     val regularizations by vm.regularizations.collectAsStateWithLifecycle()
     val leaveRequests by vm.leaveRequests.collectAsStateWithLifecycle()
+    val deviceSessions by vm.deviceSessions.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         if (initialModeOverride != null) vm.setAppMode(initialModeOverride)
         if (initialRoleOverride != null) vm.setActiveRole(initialRoleOverride)
+    }
+
+    val deviceModelLabel = remember {
+        "${Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }} ${Build.MODEL.orEmpty()}".trim().ifBlank { "Android Phone" }
+    }
+    val presenceSessionId = remember(credentialIdentity) {
+        if (credentialIdentity == null) ""
+        else "${if (credentialIdentity.isAdminPortal) "adm" else "emp"}_${credentialIdentity.id.ifBlank { credentialIdentity.loginId }.replace(Regex("[^A-Za-z0-9_-]"), "_")}"
+    }
+    val isUserOnDuty = remember(attendance, credentialIdentity) {
+        if (credentialIdentity == null) false
+        else attendance.any {
+            it.punchOutMs == 0L && (
+                (credentialIdentity.id.isNotBlank() && it.employeeId == credentialIdentity.id) ||
+                    it.employeeName.equals(credentialIdentity.displayName, ignoreCase = true)
+                )
+        }
+    }
+
+    // Check remote revocation for logged-in employee/manager phones
+    LaunchedEffect(isCredentialSession, useCloud, credentialIdentity?.sessionKey) {
+        if (isCredentialSession && useCloud && credentialIdentity != null && credentialIdentity.sessionKey.length == 64) {
+            val dbId = context.getString(R.string.firestore_database_id)
+            val stillActive = LoginDirectoryCache.isRemoteSessionStillActive(dbId, credentialIdentity.sessionKey)
+            if (!stillActive) {
+                vm.showMessage("Your login was disabled or reset by Admin. Please sign in again.")
+                onExitOffline()
+            }
+        }
+    }
+
+    // Report live device presence for Admin's multi-user monitor
+    LaunchedEffect(isCredentialSession, useCloud, credentialIdentity?.loginId, isUserOnDuty, branches.size) {
+        if (isCredentialSession && useCloud && credentialIdentity != null && presenceSessionId.isNotBlank()) {
+            val resolvedBranch = credentialIdentity.branchName.ifBlank {
+                branches.firstOrNull { it.id == credentialIdentity.branchId }?.name ?: "Assigned Site"
+            }
+            vm.reportDevicePresence(
+                EmployeeDeviceSession(
+                    id = presenceSessionId,
+                    entityId = presenceSessionId,
+                    loginId = credentialIdentity.loginId,
+                    displayName = credentialIdentity.displayName,
+                    role = credentialIdentity.role,
+                    branchId = credentialIdentity.branchId,
+                    branchName = resolvedBranch,
+                    deviceModel = deviceModelLabel,
+                    onDuty = isUserOnDuty,
+                    sessionActive = true,
+                    lastAction = if (isUserOnDuty) "On Duty (Punched In)" else "Online",
+                    lastSeenMs = System.currentTimeMillis()
+                )
+            )
+        }
     }
 
     val orgName = settings?.orgName?.ifBlank { "ShiftGuard ERP" } ?: "ShiftGuard ERP"
@@ -340,15 +423,25 @@ private fun ErpAppShell(
     val emergencyLabel = settings?.emergencyLabel?.ifBlank { "Emergency Helpline" } ?: "Emergency Helpline"
     var lastCloudSyncSignature by remember { mutableStateOf("") }
 
-    LaunchedEffect(employees, accessRoles, orgName, apkDownloadUrl, useCloud) {
-        if (employees.isNotEmpty() || accessRoles.isNotEmpty() || apkDownloadUrl.isNotBlank()) {
+    LaunchedEffect(employees, accessRoles, orgName, apkDownloadUrl, useCloud, isCredentialSession) {
+        if (!isCredentialSession && (employees.isNotEmpty() || accessRoles.isNotEmpty() || apkDownloadUrl.isNotBlank())) {
             LoginDirectoryCache.syncFromState(context, employees, accessRoles, orgName, apkDownloadUrl)
             if (useCloud && (employees.isNotEmpty() || accessRoles.isNotEmpty())) {
                 val sig = buildString {
                     append(orgName).append('|').append(apkDownloadUrl).append('|')
-                    employees.forEach { append(it.employeeCode).append(':').append(it.loginPasswordHash.hashCode()).append(':').append(it.loginEnabled).append(';') }
+                    employees.forEach {
+                        append(it.employeeCode).append(':')
+                            .append(it.loginPasswordHash.hashCode()).append(':')
+                            .append(it.activeSessionKey.take(8)).append(':')
+                            .append(it.loginEnabled).append(';')
+                    }
                     append('|')
-                    accessRoles.forEach { append(it.loginId).append(':').append(it.loginPasswordHash.hashCode()).append(':').append(it.loginEnabled).append(';') }
+                    accessRoles.forEach {
+                        append(it.loginId).append(':')
+                            .append(it.loginPasswordHash.hashCode()).append(':')
+                            .append(it.activeSessionKey.take(8)).append(':')
+                            .append(it.loginEnabled).append(';')
+                    }
                 }
                 if (sig != lastCloudSyncSignature) {
                     lastCloudSyncSignature = sig
@@ -382,9 +475,27 @@ private fun ErpAppShell(
     val effectiveBranchLabel = if (effectiveBranchId.isBlank()) "All Branches"
         else branches.firstOrNull { it.id == effectiveBranchId }?.name ?: activeRole.assignedBranchName.ifBlank { "Branch" }
 
-    // Apply branch scoping automatically for Client/Manager or selected branch filter
-    val fEmployees = remember(employees, effectiveBranchId) { if (effectiveBranchId.isBlank()) employees else employees.filter { it.branchId == effectiveBranchId } }
-    val fAttendance = remember(attendance, effectiveBranchId) { if (effectiveBranchId.isBlank()) attendance else attendance.filter { it.branchId == effectiveBranchId } }
+    val canSwitchRole = !isCredentialSession || activeRole.role == UserRole.SUPER_ADMIN
+    val isEmployeeScoped = isCredentialSession && credentialIdentity != null && activeRole.role == UserRole.EMPLOYEE
+
+    // Apply branch scoping automatically for Client/Manager or selected branch filter, plus personal scoping for Employee logins
+    val fEmployees = remember(employees, effectiveBranchId, isEmployeeScoped, credentialIdentity) {
+        val branchFiltered = if (effectiveBranchId.isBlank()) employees else employees.filter { it.branchId == effectiveBranchId }
+        if (isEmployeeScoped && credentialIdentity != null) {
+            branchFiltered.filter {
+                it.id == credentialIdentity.id || it.employeeCode.equals(credentialIdentity.loginId, ignoreCase = true)
+            }.ifEmpty { branchFiltered }
+        } else branchFiltered
+    }
+    val fAttendance = remember(attendance, effectiveBranchId, isEmployeeScoped, credentialIdentity) {
+        val branchFiltered = if (effectiveBranchId.isBlank()) attendance else attendance.filter { it.branchId == effectiveBranchId }
+        if (isEmployeeScoped && credentialIdentity != null) {
+            branchFiltered.filter {
+                (credentialIdentity.id.isNotBlank() && it.employeeId == credentialIdentity.id) ||
+                    it.employeeName.equals(credentialIdentity.displayName, ignoreCase = true)
+            }
+        } else branchFiltered
+    }
     val fPatrolAreas = remember(patrolAreas, effectiveBranchId) { if (effectiveBranchId.isBlank()) patrolAreas else patrolAreas.filter { it.branchId == effectiveBranchId } }
     val fPatrolLogs = remember(patrolLogs, effectiveBranchId) { if (effectiveBranchId.isBlank()) patrolLogs else patrolLogs.filter { it.branchId == effectiveBranchId } }
     val fChecklists = remember(visitChecklists, effectiveBranchId) {
@@ -403,9 +514,33 @@ private fun ErpAppShell(
     val fFeedback = remember(clientFeedback, effectiveBranchId) { if (effectiveBranchId.isBlank()) clientFeedback else clientFeedback.filter { it.branchId == effectiveBranchId || it.branchId.isBlank() } }
     val fChat = remember(chatMessages, effectiveBranchId) { if (effectiveBranchId.isBlank()) chatMessages else chatMessages.filter { it.branchId == effectiveBranchId || it.branchId.isBlank() } }
     val fTickets = remember(complaintTickets, effectiveBranchId) { if (effectiveBranchId.isBlank()) complaintTickets else complaintTickets.filter { it.branchId == effectiveBranchId } }
-    val fPayslips = remember(payslips, effectiveBranchId) { if (effectiveBranchId.isBlank()) payslips else payslips.filter { it.branchId == effectiveBranchId } }
-    val fRegularizations = remember(regularizations, effectiveBranchId) { if (effectiveBranchId.isBlank()) regularizations else regularizations.filter { it.branchId == effectiveBranchId } }
-    val fLeaveRequests = remember(leaveRequests, effectiveBranchId) { if (effectiveBranchId.isBlank()) leaveRequests else leaveRequests.filter { it.branchId == effectiveBranchId } }
+    val fPayslips = remember(payslips, effectiveBranchId, isEmployeeScoped, credentialIdentity) {
+        val branchFiltered = if (effectiveBranchId.isBlank()) payslips else payslips.filter { it.branchId == effectiveBranchId }
+        if (isEmployeeScoped && credentialIdentity != null) {
+            branchFiltered.filter {
+                (credentialIdentity.id.isNotBlank() && it.employeeId == credentialIdentity.id) ||
+                    it.employeeName.equals(credentialIdentity.displayName, ignoreCase = true)
+            }
+        } else branchFiltered
+    }
+    val fRegularizations = remember(regularizations, effectiveBranchId, isEmployeeScoped, credentialIdentity) {
+        val branchFiltered = if (effectiveBranchId.isBlank()) regularizations else regularizations.filter { it.branchId == effectiveBranchId }
+        if (isEmployeeScoped && credentialIdentity != null) {
+            branchFiltered.filter {
+                (credentialIdentity.id.isNotBlank() && it.employeeId == credentialIdentity.id) ||
+                    it.employeeName.equals(credentialIdentity.displayName, ignoreCase = true)
+            }
+        } else branchFiltered
+    }
+    val fLeaveRequests = remember(leaveRequests, effectiveBranchId, isEmployeeScoped, credentialIdentity) {
+        val branchFiltered = if (effectiveBranchId.isBlank()) leaveRequests else leaveRequests.filter { it.branchId == effectiveBranchId }
+        if (isEmployeeScoped && credentialIdentity != null) {
+            branchFiltered.filter {
+                (credentialIdentity.id.isNotBlank() && it.employeeId == credentialIdentity.id) ||
+                    it.employeeName.equals(credentialIdentity.displayName, ignoreCase = true)
+            }
+        } else branchFiltered
+    }
     val approverManagers = remember(accessRoles, userDisplayName) {
         (accessRoles.map { it.name }.filter { it.isNotBlank() } + listOf(userDisplayName)).distinct()
     }
@@ -456,8 +591,8 @@ private fun ErpAppShell(
     }
 
     // Immediate credential cache sync wrappers so newly created IDs/passwords work for login instantaneously.
-    val createEmployeeAndCache: (com.example.data.Employee) -> Unit = { emp ->
-        vm.addEmployee(emp)
+    val createEmployeeAndCache: (com.example.data.Employee, String?) -> Unit = { emp, rawPassword ->
+        vm.addEmployee(emp, rawPassword)
         if (emp.loginPasswordHash.isNotBlank()) {
             LoginDirectoryCache.upsertEmployee(
                 context = context,
@@ -474,9 +609,9 @@ private fun ErpAppShell(
             )
         }
     }
-    val updateEmployeeCredsAndCache: (com.example.data.Employee, String, String, String?, Boolean) -> Unit =
-        { emp, newCode, newPhone, pwdHash, enabled ->
-            vm.updateEmployeeCredentials(emp.id, newCode, newPhone, pwdHash, enabled)
+    val updateEmployeeCredsAndCache: (com.example.data.Employee, String, String, String?, Boolean, String?) -> Unit =
+        { emp, newCode, newPhone, pwdHash, enabled, rawPassword ->
+            vm.updateEmployeeCredentials(emp.id, newCode, newPhone, pwdHash, enabled, rawPassword)
             val hashToCache = pwdHash?.takeIf { it.isNotBlank() } ?: emp.loginPasswordHash
             if (hashToCache.isNotBlank()) {
                 LoginDirectoryCache.upsertEmployee(
@@ -494,25 +629,25 @@ private fun ErpAppShell(
                 )
             }
         }
-    val updateEmployeeCredsByIdAndCache: (String, String, String, String?, Boolean) -> Unit =
-        { id, newCode, newPhone, pwdHash, enabled ->
+    val updateEmployeeCredsByIdAndCache: (String, String, String, String?, Boolean, String?) -> Unit =
+        { id, newCode, newPhone, pwdHash, enabled, rawPassword ->
             val emp = employees.firstOrNull { it.id == id }
-            if (emp != null) updateEmployeeCredsAndCache(emp, newCode, newPhone, pwdHash, enabled)
-            else vm.updateEmployeeCredentials(id, newCode, newPhone, pwdHash, enabled)
+            if (emp != null) updateEmployeeCredsAndCache(emp, newCode, newPhone, pwdHash, enabled, rawPassword)
+            else vm.updateEmployeeCredentials(id, newCode, newPhone, pwdHash, enabled, rawPassword)
         }
     val deleteEmployeeAndCache: (String) -> Unit = { id ->
         vm.deleteEmployee(id)
         LoginDirectoryCache.removeEntry(context, id, isAdminPortal = false)
     }
-    val addRoleAndCache: (com.example.data.AccessRole) -> Unit = { r ->
-        vm.addAccessRole(r)
+    val addRoleAndCache: (com.example.data.AccessRole, String?) -> Unit = { r, rawPassword ->
+        vm.addAccessRole(r, rawPassword)
         if (r.loginPasswordHash.isNotBlank()) {
             LoginDirectoryCache.upsertAdminRole(context, r, orgName, apkDownloadUrl)
         }
     }
-    val updateRoleCredsByIdAndCache: (String, String, String, String?, Boolean) -> Unit =
-        { id, loginId, phone, pwdHash, enabled ->
-            vm.updateAccessRoleCredentials(id, loginId, phone, pwdHash, enabled)
+    val updateRoleCredsByIdAndCache: (String, String, String, String?, Boolean, String?) -> Unit =
+        { id, loginId, phone, pwdHash, enabled, rawPassword ->
+            vm.updateAccessRoleCredentials(id, loginId, phone, pwdHash, enabled, rawPassword)
             val role = accessRoles.firstOrNull { it.id == id }
             val hashToCache = pwdHash?.takeIf { it.isNotBlank() } ?: role?.loginPasswordHash.orEmpty()
             if (role != null && hashToCache.isNotBlank()) {
@@ -553,11 +688,13 @@ private fun ErpAppShell(
                         complaintTickets = fTickets,
                         payslips = fPayslips,
                         panicAlerts = panicAlerts,
+                        deviceSessions = deviceSessions,
+                        isCredentialSession = isCredentialSession,
                         isSeeding = isSeeding,
                         onSeedStarter = vm::seedStarterSetup,
                         onNavigate = navigateTarget,
                         onTriggerPanic = { showPanicDialog = true },
-                        onOpenRoleSwitcher = { showRoleSheet = true },
+                        onOpenRoleSwitcher = { if (canSwitchRole) showRoleSheet = true },
                         onShowMessage = vm::showMessage
                     )
                     ShellScreen.ATTENDANCE -> AttendanceScreen(
@@ -737,10 +874,13 @@ private fun ErpAppShell(
                         departments = departments,
                         designations = designations,
                         employees = fEmployees,
+                        deviceSessions = deviceSessions,
+                        isCredentialSession = isCredentialSession,
                         onSaveApkUrl = vm::saveApkDownloadUrl,
                         onSyncToCloud = { vm.syncLoginDirectoryToCloud(manual = true) },
                         onCreateEmployee = createEmployeeAndCache,
                         onUpdateCredentials = updateEmployeeCredsAndCache,
+                        onDeleteDeviceSession = vm::deleteDeviceSession,
                         onSwitchToEmployeeLogin = onSwitchToEmployeeLogin,
                         onShowMessage = vm::showMessage
                     )
@@ -834,8 +974,10 @@ private fun ErpAppShell(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { showRoleSheet = true }) {
-                            Icon(Icons.Outlined.SwapHoriz, contentDescription = stringResource(R.string.cd_switch_role), tint = SapphirePrimary)
+                        if (canSwitchRole) {
+                            IconButton(onClick = { showRoleSheet = true }) {
+                                Icon(Icons.Outlined.SwapHoriz, contentDescription = stringResource(R.string.cd_switch_role), tint = SapphirePrimary)
+                            }
                         }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -855,7 +997,31 @@ private fun ErpAppShell(
                             }
                         }
                         IconButton(onClick = {
-                            if (useCloud) performSignOut(credentialManager, scope) else onExitOffline()
+                            if (isCredentialSession && credentialIdentity != null && useCloud && presenceSessionId.isNotBlank()) {
+                                vm.reportDevicePresence(
+                                    EmployeeDeviceSession(
+                                        id = presenceSessionId,
+                                        entityId = presenceSessionId,
+                                        loginId = credentialIdentity.loginId,
+                                        displayName = credentialIdentity.displayName,
+                                        role = credentialIdentity.role,
+                                        branchId = credentialIdentity.branchId,
+                                        branchName = credentialIdentity.branchName.ifBlank { effectiveBranchLabel },
+                                        deviceModel = deviceModelLabel,
+                                        onDuty = isUserOnDuty,
+                                        sessionActive = false,
+                                        lastAction = "Signed out",
+                                        lastSeenMs = System.currentTimeMillis()
+                                    )
+                                )
+                                onExitOffline()
+                            } else if (isCredentialSession) {
+                                onExitOffline()
+                            } else if (useCloud) {
+                                performSignOut(credentialManager, scope)
+                            } else {
+                                onExitOffline()
+                            }
                         }) {
                             Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = stringResource(R.string.cd_sign_out), tint = SlateMuted)
                         }

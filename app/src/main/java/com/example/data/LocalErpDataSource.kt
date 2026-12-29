@@ -46,6 +46,7 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
     private val payslipsFlow = MutableStateFlow<List<PayslipRecord>>(emptyList())
     private val regularizationsFlow = MutableStateFlow<List<AttendanceRegularization>>(emptyList())
     private val leaveRequestsFlow = MutableStateFlow<List<LeaveRequest>>(emptyList())
+    private val deviceSessionsFlow = MutableStateFlow<List<EmployeeDeviceSession>>(emptyList())
 
     init {
         loadFromDisk()
@@ -78,6 +79,7 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
     override fun observePayslips(): Flow<List<PayslipRecord>> = payslipsFlow.asStateFlow()
     override fun observeRegularizations(): Flow<List<AttendanceRegularization>> = regularizationsFlow.asStateFlow()
     override fun observeLeaveRequests(): Flow<List<LeaveRequest>> = leaveRequestsFlow.asStateFlow()
+    override fun observeDeviceSessions(): Flow<List<EmployeeDeviceSession>> = deviceSessionsFlow.asStateFlow()
 
     override suspend fun saveOrgSettings(orgName: String, emergencyPhone: String, emergencyLabel: String, apkDownloadUrl: String): Result<Unit> = runCatching {
         val cleanPhone = emergencyPhone.trim().take(30)
@@ -130,7 +132,7 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         persistToDisk()
     }
 
-    override suspend fun addAccessRole(r: AccessRole): Result<Unit> = runCatching {
+    override suspend fun addAccessRole(r: AccessRole, rawPassword: String?): Result<Unit> = runCatching {
         require(r.name.isNotBlank()) { "Name is required." }
         rolesFlow.value = rolesFlow.value + r.copy(id = newId(), name = r.name.trim())
         persistToDisk()
@@ -146,7 +148,8 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         loginId: String,
         phone: String,
         passwordHash: String?,
-        loginEnabled: Boolean
+        loginEnabled: Boolean,
+        rawPassword: String?
     ): Result<Unit> = runCatching {
         require(loginId.isNotBlank()) { "Login ID is required." }
         rolesFlow.value = rolesFlow.value.map { r ->
@@ -168,7 +171,7 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         persistToDisk()
     }
 
-    override suspend fun addEmployee(e: Employee): Result<Unit> = runCatching {
+    override suspend fun addEmployee(e: Employee, rawPassword: String?): Result<Unit> = runCatching {
         require(e.fullName.isNotBlank()) { "Employee name is required." }
         employeesFlow.value = employeesFlow.value + e.copy(
             id = newId(),
@@ -183,7 +186,8 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         employeeCode: String,
         phone: String,
         passwordHash: String?,
-        loginEnabled: Boolean
+        loginEnabled: Boolean,
+        rawPassword: String?
     ): Result<Unit> = runCatching {
         require(employeeCode.isNotBlank()) { "Employee ID is required." }
         employeesFlow.value = employeesFlow.value.map { e ->
@@ -742,6 +746,23 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
         persistToDisk()
     }
 
+    override suspend fun reportDevicePresence(
+        entityId: String,
+        loginId: String,
+        displayName: String,
+        role: String,
+        branchId: String,
+        branchName: String,
+        deviceModel: String,
+        onDuty: Boolean,
+        lastAction: String,
+        sessionActive: Boolean
+    ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun deleteDeviceSession(id: String): Result<Unit> = runCatching {
+        deviceSessionsFlow.value = deviceSessionsFlow.value.filterNot { it.id == id }
+    }
+
     override suspend fun syncLoginDirectory(
         orgName: String,
         apkDownloadUrl: String,
@@ -1016,20 +1037,39 @@ class LocalErpDataSource(context: Context) : ErpDataSource {
             }
             rolesFlow.value = root.optJSONArray("roles").mapObjects { o ->
                 AccessRole(
-                    o.optString("id"), o.optString("name"), o.optString("email"), o.optString("phone"),
-                    o.optString("role"), o.optString("permission"), o.optString("assignedBranchId"),
-                    o.optString("assignedBranchName"), o.optString("loginId"), o.optString("loginPasswordHash"),
-                    o.optBoolean("loginEnabled", true), o.optLong("passwordUpdatedAtMs", 0L)
+                    id = o.optString("id"),
+                    name = o.optString("name"),
+                    email = o.optString("email"),
+                    phone = o.optString("phone"),
+                    role = o.optString("role"),
+                    permission = o.optString("permission"),
+                    assignedBranchId = o.optString("assignedBranchId"),
+                    assignedBranchName = o.optString("assignedBranchName"),
+                    loginId = o.optString("loginId"),
+                    loginPasswordHash = o.optString("loginPasswordHash"),
+                    activeSessionKey = o.optString("activeSessionKey"),
+                    loginEnabled = o.optBoolean("loginEnabled", true),
+                    passwordUpdatedAtMs = o.optLong("passwordUpdatedAtMs", 0L)
                 )
             }
             employeesFlow.value = root.optJSONArray("employees").mapObjects { o ->
                 Employee(
-                    o.optString("id"), o.optString("employeeCode"), o.optString("fullName"),
-                    o.optString("departmentName"), o.optString("designation"),
-                    o.optString("phone"), o.optString("email"), o.optString("branchId"),
-                    o.optString("branchName"), o.optString("shiftId"), o.optString("shiftName"),
-                    o.optBoolean("active", true), o.optString("loginPasswordHash"),
-                    o.optBoolean("loginEnabled", true), o.optLong("passwordUpdatedAtMs", 0L)
+                    id = o.optString("id"),
+                    employeeCode = o.optString("employeeCode"),
+                    fullName = o.optString("fullName"),
+                    departmentName = o.optString("departmentName"),
+                    designation = o.optString("designation"),
+                    phone = o.optString("phone"),
+                    email = o.optString("email"),
+                    branchId = o.optString("branchId"),
+                    branchName = o.optString("branchName"),
+                    shiftId = o.optString("shiftId"),
+                    shiftName = o.optString("shiftName"),
+                    active = o.optBoolean("active", true),
+                    loginPasswordHash = o.optString("loginPasswordHash"),
+                    activeSessionKey = o.optString("activeSessionKey"),
+                    loginEnabled = o.optBoolean("loginEnabled", true),
+                    passwordUpdatedAtMs = o.optLong("passwordUpdatedAtMs", 0L)
                 )
             }
             shiftsFlow.value = root.optJSONArray("shifts").mapObjects { o ->

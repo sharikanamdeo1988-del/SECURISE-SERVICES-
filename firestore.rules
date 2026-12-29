@@ -38,11 +38,60 @@ service cloud.firestore {
              isStr(d.emergencyPhone, 30) && d.emergencyPhone.size() >= 3 &&
              isStr(d.emergencyLabel, 80) &&
              isOptStr(d, 'apkDownloadUrl', 500) &&
+             isOptStr(d, 'syncChannelId', 70) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
     function isValidLoginKey(id) {
       return id is string && id.size() >= 5 && id.size() <= 70 && id.matches('^(emp|adm)_[a-z0-9\\-]+$');
+    }
+
+    function isValidChannelId(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]{64}$');
+    }
+
+    function isChannelOwner(channelId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/orgSyncMeta/$(channelId)) &&
+             get(/databases/$(database)/documents/orgSyncMeta/$(channelId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidOrgSyncMeta(d) {
+      return isStr(d.ownerUid, 128) && d.ownerUid.size() >= 1 &&
+             isStr(d.orgName, 120) && d.orgName.size() >= 1 &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidDeviceSession(d) {
+      return isStr(d.ownerUid, 128) && d.ownerUid.size() >= 1 &&
+             isStr(d.entityId, 128) &&
+             isStr(d.loginId, 60) && d.loginId.size() >= 1 &&
+             isStr(d.displayName, 120) && d.displayName.size() >= 1 &&
+             d.isAdminPortal is bool &&
+             d.role in ['SUPER_ADMIN', 'MANAGER', 'CLIENT', 'EMPLOYEE'] &&
+             d.permission in ['VIEW_ONLY', 'VIEW_AND_DOWNLOAD', 'BRANCH_EDITOR', 'FULL_ACCESS'] &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isStr(d.orgName, 120) &&
+             isOptStr(d, 'apkDownloadUrl', 500) &&
+             isValidChannelId(d.channelId) &&
+             d.enabled is bool &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
+    }
+
+    function isValidEmployeeDeviceSession(d) {
+      return isStr(d.entityId, 128) &&
+             isStr(d.loginId, 60) && d.loginId.size() >= 1 &&
+             isStr(d.displayName, 120) && d.displayName.size() >= 1 &&
+             d.role in ['SUPER_ADMIN', 'MANAGER', 'CLIENT', 'EMPLOYEE'] &&
+             isStr(d.branchId, 128) &&
+             isStr(d.branchName, 120) &&
+             isOptStr(d, 'deviceModel', 120) &&
+             isNonNegNum(d.lastSeenMs) &&
+             d.onDuty is bool &&
+             isOptStr(d, 'lastAction', 200) &&
+             d.sessionActive is bool &&
+             isValidTs(d.createdAt) && isValidTs(d.updatedAt);
     }
 
     function isValidLoginDirectoryEntry(d) {
@@ -97,6 +146,7 @@ service cloud.firestore {
              isStr(d.assignedBranchName, 120) &&
              isOptStr(d, 'loginId', 60) &&
              isOptStr(d, 'loginPasswordHash', 200) &&
+             isOptStr(d, 'activeSessionKey', 70) &&
              isOptBool(d, 'loginEnabled') &&
              (!('passwordUpdatedAtMs' in d) || isNonNegNum(d.passwordUpdatedAtMs)) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
@@ -115,6 +165,7 @@ service cloud.firestore {
              isOptStr(d, 'shiftName', 100) &&
              d.active is bool &&
              isOptStr(d, 'loginPasswordHash', 200) &&
+             isOptStr(d, 'activeSessionKey', 70) &&
              isOptBool(d, 'loginEnabled') &&
              (!('passwordUpdatedAtMs' in d) || isNonNegNum(d.passwordUpdatedAtMs)) &&
              isValidTs(d.createdAt) && isValidTs(d.updatedAt);
@@ -478,12 +529,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(settingId) &&
                          incoming().keys().hasAll(['orgName', 'emergencyPhone', 'emergencyLabel', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'apkDownloadUrl', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'apkDownloadUrl', 'syncChannelId', 'createdAt', 'updatedAt']) &&
                          isValidOrgSettings(incoming());
         allow update: if isOwner(userId) && isValidId(settingId) &&
                          isValidOrgSettings(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'apkDownloadUrl', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'apkDownloadUrl', 'syncChannelId', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(settingId);
       }
 
@@ -534,12 +585,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(roleId) &&
                          incoming().keys().hasAll(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'loginId', 'loginPasswordHash', 'loginEnabled', 'passwordUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'loginId', 'loginPasswordHash', 'activeSessionKey', 'loginEnabled', 'passwordUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidAccessRole(incoming());
         allow update: if isOwner(userId) && isValidId(roleId) &&
                          isValidAccessRole(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'loginId', 'loginPasswordHash', 'loginEnabled', 'passwordUpdatedAtMs', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'permission', 'assignedBranchId', 'assignedBranchName', 'loginId', 'loginPasswordHash', 'activeSessionKey', 'loginEnabled', 'passwordUpdatedAtMs', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(roleId);
       }
 
@@ -548,12 +599,12 @@ service cloud.firestore {
         allow list: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(employeeId) &&
                          incoming().keys().hasAll(['employeeCode', 'fullName', 'designation', 'phone', 'branchId', 'branchName', 'active', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'loginPasswordHash', 'loginEnabled', 'passwordUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'loginPasswordHash', 'activeSessionKey', 'loginEnabled', 'passwordUpdatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidEmployee(incoming());
         allow update: if isOwner(userId) && isValidId(employeeId) &&
                          isValidEmployee(incoming()) &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'loginPasswordHash', 'loginEnabled', 'passwordUpdatedAtMs', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'loginPasswordHash', 'activeSessionKey', 'loginEnabled', 'passwordUpdatedAtMs', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(employeeId);
       }
 
@@ -830,6 +881,395 @@ service cloud.firestore {
                        isValidLoginDirectoryEntry(incoming());
       allow delete: if isSignedIn() && isValidLoginKey(loginKey) &&
                        existing().ownerUid == request.auth.uid;
+    }
+
+    // Channel ownership registry (Admin/Owner Google Auth only; list strictly denied).
+    match /orgSyncMeta/{channelId} {
+      allow get: if isSignedIn() && isValidChannelId(channelId) && existing().ownerUid == request.auth.uid;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidChannelId(channelId) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerUid', 'orgName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'orgName', 'createdAt', 'updatedAt']) &&
+                       isValidOrgSyncMeta(incoming());
+      allow update: if isSignedIn() && isValidChannelId(channelId) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['orgName', 'updatedAt']) &&
+                       isValidOrgSyncMeta(incoming());
+      allow delete: if isSignedIn() && isValidChannelId(channelId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // Credential-bound session binding: doc ID is SHA-256 of normalized ID + exact password.
+    // Impossible to guess or enumerate without knowing the password; holds NO password or hash.
+    match /deviceSessions/{sessionKey} {
+      allow get: if isValidChannelId(sessionKey);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidChannelId(sessionKey) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       isChannelOwner(incoming().channelId) &&
+                       incoming().keys().hasAll(['ownerUid', 'entityId', 'loginId', 'displayName', 'isAdminPortal', 'role', 'permission', 'branchId', 'branchName', 'orgName', 'channelId', 'enabled', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'entityId', 'loginId', 'displayName', 'isAdminPortal', 'role', 'permission', 'branchId', 'branchName', 'orgName', 'apkDownloadUrl', 'channelId', 'enabled', 'createdAt', 'updatedAt']) &&
+                       isValidDeviceSession(incoming());
+      allow update: if isSignedIn() && isValidChannelId(sessionKey) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().channelId == existing().channelId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['entityId', 'loginId', 'displayName', 'isAdminPortal', 'role', 'permission', 'branchId', 'branchName', 'orgName', 'apkDownloadUrl', 'enabled', 'updatedAt']) &&
+                       isValidDeviceSession(incoming());
+      allow delete: if isSignedIn() && isValidChannelId(sessionKey) &&
+                       existing().ownerUid == request.auth.uid;
+    }
+
+    // Multi-device live organization sync workspace scoped to an unguessable 256-bit channelId.
+    // Master collections are read-only for employee devices; deletes are strictly Owner-only.
+    match /orgSync/{channelId} {
+      allow read, write: if false;
+
+      match /settings/{settingId} {
+        allow get: if isValidChannelId(channelId) && isValidId(settingId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(settingId) &&
+                         incoming().keys().hasAll(['orgName', 'emergencyPhone', 'emergencyLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'apkDownloadUrl', 'createdAt', 'updatedAt']) &&
+                         isValidOrgSettings(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(settingId) &&
+                         isValidOrgSettings(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['orgName', 'emergencyPhone', 'emergencyLabel', 'apkDownloadUrl', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(settingId);
+      }
+
+      match /departments/{deptId} {
+        allow get: if isValidChannelId(channelId) && isValidId(deptId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(deptId) &&
+                         incoming().keys().hasAll(['name', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'code', 'createdAt', 'updatedAt']) &&
+                         isValidDepartment(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(deptId) &&
+                         isValidDepartment(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(deptId);
+      }
+
+      match /designations/{desigId} {
+        allow get: if isValidChannelId(channelId) && isValidId(desigId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(desigId) &&
+                         incoming().keys().hasAll(['name', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'departmentName', 'createdAt', 'updatedAt']) &&
+                         isValidDesignation(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(desigId) &&
+                         isValidDesignation(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'departmentName', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(desigId);
+      }
+
+      match /branches/{branchId} {
+        allow get: if isValidChannelId(channelId) && isValidId(branchId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(branchId) &&
+                         incoming().keys().hasAll(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'latitude', 'longitude', 'radiusMeters', 'createdAt', 'updatedAt']) &&
+                         isValidBranch(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(branchId) &&
+                         isValidBranch(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'city', 'supervisorName', 'supervisorPhone', 'latitude', 'longitude', 'radiusMeters', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(branchId);
+      }
+
+      // Public roster copy ONLY: passwordHash and activeSessionKey are strictly forbidden here.
+      match /employees/{employeeId} {
+        allow get: if isValidChannelId(channelId) && isValidId(employeeId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(employeeId) &&
+                         incoming().keys().hasAll(['employeeCode', 'fullName', 'designation', 'phone', 'branchId', 'branchName', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'loginEnabled', 'passwordUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidEmployee(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(employeeId) &&
+                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'loginEnabled', 'passwordUpdatedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidEmployee(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeCode', 'fullName', 'departmentName', 'designation', 'phone', 'email', 'branchId', 'branchName', 'shiftId', 'shiftName', 'active', 'loginEnabled', 'passwordUpdatedAtMs', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(employeeId);
+      }
+
+      match /shifts/{shiftId} {
+        allow get: if isValidChannelId(channelId) && isValidId(shiftId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(shiftId) &&
+                         incoming().keys().hasAll(['name', 'startTime', 'endTime', 'graceMinutes', 'nightShift', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'startTime', 'endTime', 'dutyHours', 'graceMinutes', 'nightShift', 'createdAt', 'updatedAt']) &&
+                         isValidWorkShift(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(shiftId) &&
+                         isValidWorkShift(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'startTime', 'endTime', 'dutyHours', 'graceMinutes', 'nightShift', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(shiftId);
+      }
+
+      match /patrolAreas/{areaId} {
+        allow get: if isValidChannelId(channelId) && isValidId(areaId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(areaId) &&
+                         incoming().keys().hasAll(['name', 'code', 'branchId', 'branchName', 'expectedRounds', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'code', 'branchId', 'branchName', 'description', 'expectedRounds', 'createdAt', 'updatedAt']) &&
+                         isValidPatrolArea(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(areaId) &&
+                         isValidPatrolArea(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'branchId', 'branchName', 'description', 'expectedRounds', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(areaId);
+      }
+
+      match /visitChecklists/{itemId} {
+        allow get: if isValidChannelId(channelId) && isValidId(itemId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(itemId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'title', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'title', 'required', 'createdAt', 'updatedAt']) &&
+                         isValidVisitChecklist(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(itemId) &&
+                         isValidVisitChecklist(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'required', 'branchId', 'branchName', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(itemId);
+      }
+
+      match /waterSchedules/{scheduleId} {
+        allow get: if isValidChannelId(channelId) && isValidId(scheduleId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(scheduleId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'label', 'startTime', 'endTime', 'enabled', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'label', 'startTime', 'endTime', 'enabled', 'createdAt', 'updatedAt']) &&
+                         isValidWaterSchedule(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(scheduleId) &&
+                         isValidWaterSchedule(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['label', 'startTime', 'endTime', 'enabled', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(scheduleId);
+      }
+
+      match /vehicles/{vehicleId} {
+        allow get: if isValidChannelId(channelId) && isValidId(vehicleId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(vehicleId) &&
+                         incoming().keys().hasAll(['plateNumber', 'normalizedPlate', 'ownerName', 'vehicleType', 'branchId', 'branchName', 'authorized', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['plateNumber', 'normalizedPlate', 'ownerName', 'vehicleType', 'branchId', 'branchName', 'authorized', 'remarks', 'createdAt', 'updatedAt']) &&
+                         isValidVehicle(incoming());
+        allow update: if isChannelOwner(channelId) && isValidId(vehicleId) &&
+                         isValidVehicle(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['plateNumber', 'normalizedPlate', 'ownerName', 'vehicleType', 'branchId', 'branchName', 'authorized', 'remarks', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(vehicleId);
+      }
+
+      match /payslips/{payslipId} {
+        allow get: if isValidChannelId(channelId) && isValidId(payslipId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isChannelOwner(channelId) && isValidId(payslipId) &&
+                         incoming().keys().hasAll(['slipNumber', 'monthKey', 'employeeId', 'employeeName', 'branchId', 'branchName', 'totalMonthDays', 'payableDays', 'basicPay', 'grossEarnings', 'totalDeductions', 'netPay', 'generatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['slipNumber', 'monthKey', 'employeeId', 'employeeCode', 'employeeName', 'departmentName', 'designation', 'branchId', 'branchName', 'bankName', 'bankAccount', 'bankIfsc', 'panNo', 'uanNo', 'esicNo', 'totalMonthDays', 'payableDays', 'workedHours', 'overtimeHours', 'basicPay', 'hra', 'conveyance', 'specialAllowance', 'overtimePay', 'grossEarnings', 'pfEnabled', 'pfEmployee', 'pfEmployer', 'esicEnabled', 'esicEmployee', 'esicEmployer', 'professionalTax', 'tds', 'advanceDeduction', 'totalDeductions', 'netPay', 'generatedBy', 'generatedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidPayslip(incoming());
+        allow update: if false;
+        allow delete: if isChannelOwner(channelId) && isValidId(payslipId);
+      }
+
+      // Live device presence & session monitor (Admin observes all logged-in phones live).
+      match /employeeSessions/{sessionDocId} {
+        allow get: if isValidChannelId(channelId) && isValidId(sessionDocId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(sessionDocId) &&
+                         incoming().keys().hasAll(['entityId', 'loginId', 'displayName', 'role', 'branchId', 'branchName', 'lastSeenMs', 'onDuty', 'sessionActive', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['entityId', 'loginId', 'displayName', 'role', 'branchId', 'branchName', 'deviceModel', 'lastSeenMs', 'onDuty', 'lastAction', 'sessionActive', 'createdAt', 'updatedAt']) &&
+                         isValidEmployeeDeviceSession(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(sessionDocId) &&
+                         isValidEmployeeDeviceSession(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'branchId', 'branchName', 'deviceModel', 'lastSeenMs', 'onDuty', 'lastAction', 'sessionActive', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(sessionDocId);
+      }
+
+      // Operational collections synced live between all employee devices & single Admin app.
+      // Deletes are strictly restricted to the Google-signed-in Owner.
+      match /attendance/{attendanceId} {
+        allow get: if isValidChannelId(channelId) && isValidId(attendanceId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(attendanceId) &&
+                         incoming().keys().hasAll(['employeeId', 'employeeName', 'branchId', 'branchName', 'shiftName', 'dateKey', 'punchInMs', 'punchOutMs', 'durationMinutes', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeId', 'employeeName', 'departmentName', 'designation', 'branchId', 'branchName', 'shiftId', 'shiftName', 'dateKey', 'punchInMs', 'punchOutMs', 'durationMinutes', 'status', 'notes', 'punchInLat', 'punchInLng', 'punchInDistanceMeters', 'punchInGeofenceOk', 'punchInSelfiePath', 'punchOutLat', 'punchOutLng', 'punchOutDistanceMeters', 'punchOutGeofenceOk', 'punchOutSelfiePath', 'createdAt', 'updatedAt']) &&
+                         isValidAttendance(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(attendanceId) &&
+                         isValidAttendance(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['punchOutMs', 'durationMinutes', 'status', 'notes', 'punchOutLat', 'punchOutLng', 'punchOutDistanceMeters', 'punchOutGeofenceOk', 'punchOutSelfiePath', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(attendanceId);
+      }
+
+      match /patrolLogs/{logId} {
+        allow get: if isValidChannelId(channelId) && isValidId(logId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(logId) &&
+                         incoming().keys().hasAll(['areaId', 'areaName', 'branchId', 'branchName', 'guardName', 'dateKey', 'checkInMs', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['areaId', 'areaName', 'branchId', 'branchName', 'guardName', 'shiftName', 'dateKey', 'checkInMs', 'status', 'remarks', 'photoPath', 'createdAt', 'updatedAt']) &&
+                         isValidPatrolLog(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(logId) &&
+                         isValidPatrolLog(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks', 'photoPath', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(logId);
+      }
+
+      match /siteVisits/{visitId} {
+        allow get: if isValidChannelId(channelId) && isValidId(visitId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(visitId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'visitorName', 'dateKey', 'startTimeMs', 'endTimeMs', 'startOdometerKm', 'endOdometerKm', 'distanceKm', 'visitStatus', 'approvalStatus', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'visitorName', 'purpose', 'dateKey', 'startTimeMs', 'endTimeMs', 'startOdometerKm', 'endOdometerKm', 'distanceKm', 'startPhotoPath', 'endPhotoPath', 'startLat', 'startLng', 'endLat', 'endLng', 'checklistResults', 'remarks', 'visitStatus', 'approvalStatus', 'approvalNote', 'approvedBy', 'createdAt', 'updatedAt']) &&
+                         isValidSiteVisit(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(visitId) &&
+                         isValidSiteVisit(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['endTimeMs', 'endOdometerKm', 'distanceKm', 'endPhotoPath', 'endLat', 'endLng', 'checklistResults', 'remarks', 'visitStatus', 'approvalStatus', 'approvalNote', 'approvedBy', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(visitId);
+      }
+
+      match /tankers/{tankerId} {
+        allow get: if isValidChannelId(channelId) && isValidId(tankerId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(tankerId) &&
+                         incoming().keys().hasAll(['vehicleNo', 'vendorName', 'capacityLiters', 'branchId', 'branchName', 'dateKey', 'timeInMs', 'timeOutMs', 'tripNumber', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['vehicleNo', 'vendorName', 'capacityLiters', 'branchId', 'branchName', 'dateKey', 'timeInMs', 'timeOutMs', 'driverName', 'tripNumber', 'remarks', 'photoPath', 'createdAt', 'updatedAt']) &&
+                         isValidTankerLog(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(tankerId) &&
+                         isValidTankerLog(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['timeOutMs', 'remarks', 'photoPath', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(tankerId);
+      }
+
+      match /waterLogs/{waterLogId} {
+        allow get: if isValidChannelId(channelId) && isValidId(waterLogId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(waterLogId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'dateKey', 'checkTimeLabel', 'levelPercent', 'levelStatus', 'motorStartMs', 'motorEndMs', 'motorRuntimeMinutes', 'assistantName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'dateKey', 'checkTimeLabel', 'levelPercent', 'levelStatus', 'motorStartMs', 'motorEndMs', 'motorRuntimeMinutes', 'assistantName', 'remarks', 'createdAt', 'updatedAt']) &&
+                         isValidWaterMotorLog(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(waterLogId) &&
+                         isValidWaterMotorLog(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['levelPercent', 'levelStatus', 'motorEndMs', 'motorRuntimeMinutes', 'remarks', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(waterLogId);
+      }
+
+      match /gatePasses/{passId} {
+        allow get: if isValidChannelId(channelId) && isValidId(passId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(passId) &&
+                         incoming().keys().hasAll(['passCode', 'passType', 'visitorName', 'visitorPhone', 'purpose', 'hostName', 'hostPhone', 'branchId', 'branchName', 'dateKey', 'timeInMs', 'timeOutMs', 'approvalStatus', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['passCode', 'passType', 'visitorName', 'visitorPhone', 'company', 'purpose', 'vehicleNo', 'hostName', 'hostPhone', 'branchId', 'branchName', 'dateKey', 'timeInMs', 'timeOutMs', 'approvalStatus', 'approvalNote', 'photoPath', 'createdAt', 'updatedAt']) &&
+                         isValidGatePass(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(passId) &&
+                         isValidGatePass(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'approvalNote', 'timeOutMs', 'photoPath', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(passId);
+      }
+
+      match /onboarding/{onboardingId} {
+        allow get: if isValidChannelId(channelId) && isValidId(onboardingId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(onboardingId) &&
+                         incoming().keys().hasAll(['employeeCode', 'fullName', 'phone', 'designation', 'branchId', 'branchName', 'aadhaarNo', 'panNo', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeCode', 'fullName', 'phone', 'email', 'departmentName', 'designation', 'branchId', 'branchName', 'bloodGroup', 'dob', 'prevCompany', 'prevRole', 'prevExperience', 'leavingReason', 'aadhaarNo', 'panNo', 'uanNo', 'esicNo', 'familyMembers', 'rel1Name', 'rel1Phone', 'rel1Address', 'rel2Name', 'rel2Phone', 'rel2Address', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'aadhaarPhotoPath', 'panPhotoPath', 'educationPhotoPath', 'policePhotoPath', 'bankPhotoPath', 'profilePhotoPath', 'empSigPath', 'officerSigPath', 'status', 'approvedBy', 'remarks', 'createdAt', 'updatedAt']) &&
+                         isValidOnboarding(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(onboardingId) &&
+                         isValidOnboarding(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'departmentName', 'designation', 'branchId', 'branchName', 'bloodGroup', 'dob', 'prevCompany', 'prevRole', 'prevExperience', 'leavingReason', 'aadhaarNo', 'panNo', 'uanNo', 'esicNo', 'familyMembers', 'rel1Name', 'rel1Phone', 'rel1Address', 'rel2Name', 'rel2Phone', 'rel2Address', 'bankHolder', 'bankAccount', 'bankIfsc', 'bankName', 'aadhaarPhotoPath', 'panPhotoPath', 'educationPhotoPath', 'policePhotoPath', 'bankPhotoPath', 'profilePhotoPath', 'empSigPath', 'officerSigPath', 'status', 'approvedBy', 'remarks', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(onboardingId);
+      }
+
+      match /panicAlerts/{alertId} {
+        allow get: if isValidChannelId(channelId) && isValidId(alertId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(alertId) &&
+                         incoming().keys().hasAll(['triggeredBy', 'roleLabel', 'branchName', 'emergencyPhone', 'triggeredAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['triggeredBy', 'roleLabel', 'branchName', 'emergencyPhone', 'alertNote', 'triggeredAtMs', 'createdAt']) &&
+                         isValidPanicAlert(incoming());
+        allow update: if false;
+        allow delete: if isChannelOwner(channelId) && isValidId(alertId);
+      }
+
+      match /clientFeedback/{feedbackId} {
+        allow get: if isValidChannelId(channelId) && isValidId(feedbackId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(feedbackId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'clientName', 'category', 'rating', 'message', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'clientName', 'clientRole', 'category', 'rating', 'message', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidClientFeedback(incoming());
+        allow update: if false;
+        allow delete: if isChannelOwner(channelId) && isValidId(feedbackId);
+      }
+
+      match /chatMessages/{messageId} {
+        allow get: if isValidChannelId(channelId) && isValidId(messageId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(messageId) &&
+                         incoming().keys().hasAll(['branchId', 'branchName', 'senderName', 'text', 'sentAtMs', 'createdAt']) &&
+                         incoming().keys().hasOnly(['branchId', 'branchName', 'senderName', 'senderRole', 'text', 'sentAtMs', 'createdAt']) &&
+                         isValidChatMessage(incoming());
+        allow update: if false;
+        allow delete: if isChannelOwner(channelId) && isValidId(messageId);
+      }
+
+      match /complaintTickets/{ticketId} {
+        allow get: if isValidChannelId(channelId) && isValidId(ticketId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(ticketId) &&
+                         incoming().keys().hasAll(['ticketCode', 'branchId', 'branchName', 'category', 'priority', 'subject', 'raisedBy', 'status', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['ticketCode', 'branchId', 'branchName', 'category', 'priority', 'subject', 'description', 'raisedBy', 'raisedByRole', 'assignedTo', 'status', 'photoPath', 'steps', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidComplaintTicket(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(ticketId) &&
+                         isValidComplaintTicket(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedTo', 'steps', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(ticketId);
+      }
+
+      match /regularizations/{regId} {
+        allow get: if isValidChannelId(channelId) && isValidId(regId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(regId) &&
+                         incoming().keys().hasAll(['employeeId', 'employeeName', 'branchId', 'branchName', 'shiftName', 'dateKey', 'requestedInTime', 'requestedOutTime', 'reason', 'status', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeId', 'employeeName', 'departmentName', 'designation', 'branchId', 'branchName', 'shiftId', 'shiftName', 'dateKey', 'requestedInTime', 'requestedOutTime', 'reason', 'reportingManagerName', 'status', 'approvedBy', 'approverNote', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidRegularization(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(regId) &&
+                         isValidRegularization(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'approverNote', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(regId);
+      }
+
+      match /leaveRequests/{leaveId} {
+        allow get: if isValidChannelId(channelId) && isValidId(leaveId);
+        allow list: if isValidChannelId(channelId);
+        allow create: if isValidChannelId(channelId) && isValidId(leaveId) &&
+                         incoming().keys().hasAll(['employeeId', 'employeeName', 'branchId', 'branchName', 'leaveType', 'fromDate', 'toDate', 'totalDays', 'reason', 'status', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['employeeId', 'employeeName', 'departmentName', 'designation', 'branchId', 'branchName', 'leaveType', 'fromDate', 'toDate', 'totalDays', 'reason', 'reportingManagerName', 'status', 'approvedBy', 'approverNote', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidLeaveRequest(incoming());
+        allow update: if isValidChannelId(channelId) && isValidId(leaveId) &&
+                         isValidLeaveRequest(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'approverNote', 'updatedAt']);
+        allow delete: if isChannelOwner(channelId) && isValidId(leaveId);
+      }
     }
   }
 }

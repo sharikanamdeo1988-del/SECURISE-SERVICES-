@@ -34,9 +34,12 @@ import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Login
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Visibility
@@ -78,6 +81,8 @@ import com.example.data.Branch
 import com.example.data.Department
 import com.example.data.Designation
 import com.example.data.Employee
+import com.example.data.EmployeeDeviceSession
+import com.example.data.UserRole
 import com.example.ui.components.CredentialEditorDialog
 import com.example.ui.components.EmptyStatePanel
 import com.example.ui.components.ErpCard
@@ -127,10 +132,13 @@ fun EmployeeLoginsScreen(
     departments: List<Department>,
     designations: List<Designation>,
     employees: List<Employee>,
+    deviceSessions: List<EmployeeDeviceSession> = emptyList(),
+    isCredentialSession: Boolean = false,
     onSaveApkUrl: (String) -> Unit,
     onSyncToCloud: () -> Unit = {},
-    onCreateEmployee: (Employee) -> Unit,
-    onUpdateCredentials: (Employee, String, String, String?, Boolean) -> Unit,
+    onCreateEmployee: (Employee, String?) -> Unit,
+    onUpdateCredentials: (Employee, String, String, String?, Boolean, String?) -> Unit,
+    onDeleteDeviceSession: (String) -> Unit = {},
     onSwitchToEmployeeLogin: (CachedLoginIdentity) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -145,8 +153,22 @@ fun EmployeeLoginsScreen(
     // Strictly in-memory one-time banner so newly issued password can be resent or tested immediately.
     var lastIssued by remember { mutableStateOf<IssuedCredentialBanner?>(null) }
 
-    val readyCount = remember(employees) { employees.count { it.loginPasswordHash.isNotBlank() && it.loginEnabled && it.active } }
-    val needPwdCount = remember(employees) { employees.count { it.loginPasswordHash.isBlank() } }
+    val readyCount = remember(employees, useCloud) {
+        employees.count {
+            it.loginPasswordHash.isNotBlank() && it.loginEnabled && it.active &&
+                (!useCloud || it.activeSessionKey.length == 64)
+        }
+    }
+    val needPwdCount = remember(employees, useCloud) {
+        employees.count {
+            it.loginPasswordHash.isBlank() || (useCloud && it.activeSessionKey.length != 64)
+        }
+    }
+    val activeSessions = remember(deviceSessions) {
+        deviceSessions.filter { it.sessionActive }.sortedByDescending { it.lastSeenMs }
+    }
+    val showDeviceMonitor = !isCredentialSession || activeRole.role == UserRole.SUPER_ADMIN
+    val canDeleteSessions = !isCredentialSession && activeRole.role == UserRole.SUPER_ADMIN
 
     val filteredEmployees = remember(employees, searchQuery, activeFilter) {
         val q = searchQuery.trim()
@@ -154,7 +176,7 @@ fun EmployeeLoginsScreen(
             val matchesFilter = when (activeFilter) {
                 LoginFilter.ALL -> true
                 LoginFilter.READY -> emp.loginPasswordHash.isNotBlank() && emp.loginEnabled && emp.active
-                LoginFilter.NEED_PASSWORD -> emp.loginPasswordHash.isBlank()
+                LoginFilter.NEED_PASSWORD -> emp.loginPasswordHash.isBlank() || (useCloud && emp.activeSessionKey.length != 64)
                 LoginFilter.DISABLED -> !emp.loginEnabled || !emp.active
             }
             val matchesSearch = q.isEmpty() ||
@@ -174,9 +196,116 @@ fun EmployeeLoginsScreen(
         // KPI Summary Strip
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LoginStatBox("Total Staff", employees.size.toString(), SapphirePrimary, SapphireSoft, Modifier.weight(1f))
-                LoginStatBox("Login Ready", readyCount.toString(), EmeraldSuccess, EmeraldSoft, Modifier.weight(1f))
-                LoginStatBox("Need Pwd", needPwdCount.toString(), AmberWarning, AmberSoft, Modifier.weight(1f))
+                LoginStatBox("Live Phones", activeSessions.size.toString(), EmeraldSuccess, EmeraldSoft, Modifier.weight(1f))
+                LoginStatBox("Cloud Ready", readyCount.toString(), SapphirePrimary, SapphireSoft, Modifier.weight(1f))
+                LoginStatBox("Need Sync", needPwdCount.toString(), AmberWarning, AmberSoft, Modifier.weight(1f))
+            }
+        }
+
+        // Live Connected Devices Monitor (Owner / Super Admin)
+        if (showDeviceMonitor) {
+            item {
+                ErpCard(
+                    containerColor = SurfaceWhite,
+                    borderColor = if (activeSessions.isNotEmpty()) EmeraldSuccess.copy(alpha = 0.35f) else BorderHairline
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.size(34.dp).clip(CircleShape).background(EmeraldSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Outlined.Devices, contentDescription = null, tint = EmeraldSuccess, modifier = Modifier.size(18.dp))
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Live Active Devices (${activeSessions.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = SlateNavy900
+                            )
+                            Text(
+                                "${activeSessions.count { it.onDuty }} currently On Duty across employee phones",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SlateMuted
+                            )
+                        }
+                    }
+                    if (activeSessions.isEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "No employee phones logged in yet. Share the APK & ID/Password on WhatsApp to monitor all staff live here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SlateMuted
+                        )
+                    } else {
+                        Spacer(Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val now = System.currentTimeMillis()
+                            activeSessions.take(25).forEach { sess ->
+                                val ageMs = (now - sess.lastSeenMs).coerceAtLeast(0L)
+                                val dotColor = when {
+                                    ageMs < 10 * 60_000L -> EmeraldSuccess
+                                    ageMs < 24 * 3_600_000L -> AmberWarning
+                                    else -> SlateMuted
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFF8FAFC),
+                                    border = BorderStroke(1.dp, BorderHairline),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    sess.displayName.ifBlank { sess.loginId },
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = SlateNavy900,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (sess.onDuty) {
+                                                    StatusPill("On Duty", EmeraldSuccess, EmeraldSoft)
+                                                }
+                                            }
+                                            Text(
+                                                "${sess.loginId} · ${sess.branchName.ifBlank { "All Branches" }}",
+                                                style = MonoCodeStyle,
+                                                color = SapphirePrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Icon(Icons.Outlined.PhoneAndroid, contentDescription = null, tint = SlateMuted, modifier = Modifier.size(12.dp))
+                                                Text(
+                                                    "${sess.deviceModel.ifBlank { "Android Phone" }} · ${sess.lastAction.ifBlank { "Active" }} · ${formatRelativeAgo(ageMs)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = SlateMuted,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (canDeleteSessions) {
+                                            IconButton(onClick = { onDeleteDeviceSession(sess.id) }) {
+                                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Remove device session", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -198,7 +327,7 @@ fun EmployeeLoginsScreen(
                     )
                     Text(
                         if (useCloud) {
-                            "Cloud Sync On: employees can log in from their own phones."
+                            "Live Multi-Device Sync On: ${activeSessions.size} phone${if (activeSessions.size == 1) "" else "s"} connected to your organization."
                         } else {
                             "Offline Mode: logins work on this phone only — sign in with Google Cloud for other phones."
                         },
@@ -459,18 +588,21 @@ fun EmployeeLoginsScreen(
             items(filteredEmployees, key = { it.id.ifBlank { it.employeeCode } }) { emp ->
                 val hasPassword = emp.loginPasswordHash.isNotBlank()
                 val isEnabled = emp.loginEnabled && emp.active
+                val needsResaveForSync = useCloud && hasPassword && isEnabled && emp.activeSessionKey.length != 64
                 val statusLabel = when {
                     !hasPassword -> "Need Password"
-                    isEnabled -> "Login Ready"
-                    else -> "Disabled"
+                    !isEnabled -> "Disabled"
+                    needsResaveForSync -> "Re-save Pwd to Sync"
+                    emp.activeSessionKey.length == 64 -> "Multi-Device Ready"
+                    else -> "Login Ready"
                 }
                 val statusColor = when {
-                    !hasPassword -> AmberWarning
+                    !hasPassword || needsResaveForSync -> AmberWarning
                     isEnabled -> EmeraldSuccess
                     else -> CrimsonAlert
                 }
                 val statusBg = when {
-                    !hasPassword -> AmberSoft
+                    !hasPassword || needsResaveForSync -> AmberSoft
                     isEnabled -> EmeraldSoft
                     else -> CrimsonSoft
                 }
@@ -541,7 +673,7 @@ fun EmployeeLoginsScreen(
                                 Switch(
                                     checked = emp.loginEnabled,
                                     onCheckedChange = { enabled ->
-                                        onUpdateCredentials(emp, emp.employeeCode, emp.phone, null, enabled)
+                                        onUpdateCredentials(emp, emp.employeeCode, emp.phone, null, enabled, null)
                                     }
                                 )
                             }
@@ -567,7 +699,7 @@ fun EmployeeLoginsScreen(
                     LoginDirectoryCache.saveApkDownloadUrl(context, safeApkUrl)
                 }
                 val finalApk = safeApkUrl.ifBlank { apkDownloadUrl }
-                onCreateEmployee(emp)
+                onCreateEmployee(emp, rawPassword)
                 lastIssued = IssuedCredentialBanner(
                     fullName = emp.fullName,
                     employeeId = emp.employeeCode,
@@ -616,7 +748,7 @@ fun EmployeeLoginsScreen(
                     LoginDirectoryCache.saveApkDownloadUrl(context, updatedApkUrl)
                 }
                 val finalApk = updatedApkUrl.ifBlank { apkDownloadUrl }
-                onUpdateCredentials(emp, newId, newPhone, pwdHash, enabled)
+                onUpdateCredentials(emp, newId, newPhone, pwdHash, enabled, rawPwd)
                 if (!rawPwd.isNullOrBlank()) {
                     lastIssued = IssuedCredentialBanner(
                         fullName = emp.fullName,
@@ -665,6 +797,16 @@ private fun LoginStatBox(label: String, value: String, tint: Color, bg: Color, m
             Text(value, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = tint)
             Text(label, style = MaterialTheme.typography.labelSmall, color = SlateNavy900, maxLines = 1)
         }
+    }
+}
+
+private fun formatRelativeAgo(ageMs: Long): String {
+    val mins = ageMs / 60_000L
+    return when {
+        mins < 1L -> "Just now"
+        mins < 60L -> "${mins}m ago"
+        mins < 1440L -> "${mins / 60L}h ago"
+        else -> "${mins / 1440L}d ago"
     }
 }
 
@@ -956,32 +1098,33 @@ private fun TestEmployeeLoginDialog(
             Button(
                 enabled = !checking,
                 onClick = {
-                    val localRes = LoginDirectoryCache.authenticate(context, idInput, pwdInput, isAdminPortal = false)
-                    localRes.onSuccess { identity ->
+                    if (!useCloud) {
+                        LoginDirectoryCache.authenticate(context, idInput, pwdInput, isAdminPortal = false)
+                            .onSuccess { identity ->
+                                error = ""
+                                onVerified(identity)
+                            }
+                            .onFailure { localErr ->
+                                error = localErr.message ?: "Invalid Employee ID or Password."
+                            }
+                    } else {
+                        checking = true
                         error = ""
-                        onVerified(identity)
-                    }.onFailure { localErr ->
-                        if (!useCloud) {
-                            error = localErr.message ?: "Invalid Employee ID or Password."
-                        } else {
-                            checking = true
-                            error = ""
-                            scope.launch {
-                                val dbId = context.getString(R.string.firestore_database_id)
-                                LoginDirectoryCache.authenticateRemote(
-                                    context = context,
-                                    databaseId = dbId,
-                                    loginId = idInput,
-                                    rawPassword = pwdInput,
-                                    isAdminPortal = false
-                                ).onSuccess { identity ->
-                                    checking = false
-                                    error = ""
-                                    onVerified(identity)
-                                }.onFailure { remoteErr ->
-                                    checking = false
-                                    error = remoteErr.message ?: localErr.message ?: "Invalid Employee ID or Password."
-                                }
+                        scope.launch {
+                            val dbId = context.getString(R.string.firestore_database_id)
+                            LoginDirectoryCache.authenticateRemote(
+                                context = context,
+                                databaseId = dbId,
+                                loginId = idInput,
+                                rawPassword = pwdInput,
+                                isAdminPortal = false
+                            ).onSuccess { identity ->
+                                checking = false
+                                error = ""
+                                onVerified(identity)
+                            }.onFailure { remoteErr ->
+                                checking = false
+                                error = remoteErr.message ?: "Invalid Employee ID or Password."
                             }
                         }
                     }

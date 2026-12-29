@@ -26,7 +26,9 @@ data class CachedLoginIdentity(
     val passwordHash: String,
     val enabled: Boolean,
     val orgName: String = "",
-    val apkDownloadUrl: String = ""
+    val apkDownloadUrl: String = "",
+    val channelId: String = "",
+    val sessionKey: String = ""
 )
 
 /**
@@ -216,24 +218,71 @@ object LoginDirectoryCache {
                 throw IllegalArgumentException("Incorrect password. Enter the exact password sent on WhatsApp (no extra spaces).")
             }
             val safeApk = ExternalActions.sanitizeWebUrl(snap.getString("apkDownloadUrl").orEmpty())
+            val sessionKey = CredentialManagerUtil.deviceSessionKey(cleanId, cleanPwd, isAdminPortal)
+            val sessionSnap = try {
+                val db = FirebaseFirestore.getInstance(databaseId)
+                db.collection("deviceSessions").document(sessionKey).get().await()
+            } catch (e: FirebaseFirestoreException) {
+                val msg = when (e.code) {
+                    FirebaseFirestoreException.Code.UNAVAILABLE,
+                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                        "Internet connection required to activate live multi-device sync. Please check your connection and try again."
+                    else ->
+                        "Could not verify multi-device session (${e.code.name}). Ask Admin to re-save your password."
+                }
+                throw IllegalStateException(msg, e)
+            }
+            if (!sessionSnap.exists()) {
+                throw IllegalStateException(
+                    "Your ID & Password matched, but Multi-Device Live Sync isn't enabled for '$cleanId' yet. Ask your Admin to open Employee Login, tap 'Reset / Send WA' on your name, and save once."
+                )
+            }
+            if (!(sessionSnap.getBoolean("enabled") ?: false)) {
+                throw IllegalArgumentException("This login account is currently disabled by Admin.")
+            }
+            val channelId = sessionSnap.getString("channelId").orEmpty()
+            if (channelId.length != 64) {
+                throw IllegalStateException("Live sync channel is not ready for this account. Ask Admin to sync logins again.")
+            }
+            val finalApk = ExternalActions.sanitizeWebUrl(sessionSnap.getString("apkDownloadUrl").orEmpty()).ifBlank { safeApk }
             val identity = CachedLoginIdentity(
-                id = snap.getString("entityId").orEmpty().ifBlank { key },
-                loginId = snap.getString("loginId").orEmpty().ifBlank { cleanId.uppercase() },
-                displayName = snap.getString("displayName").orEmpty().ifBlank { cleanId.uppercase() },
+                id = sessionSnap.getString("entityId").orEmpty().ifBlank { snap.getString("entityId").orEmpty().ifBlank { key } },
+                loginId = sessionSnap.getString("loginId").orEmpty().ifBlank { snap.getString("loginId").orEmpty().ifBlank { cleanId.uppercase() } },
+                displayName = sessionSnap.getString("displayName").orEmpty().ifBlank { snap.getString("displayName").orEmpty().ifBlank { cleanId.uppercase() } },
                 phone = "",
-                isAdminPortal = snap.getBoolean("isAdminPortal") ?: isAdminPortal,
-                role = snap.getString("role").orEmpty().ifBlank { UserRole.EMPLOYEE.name },
-                permission = snap.getString("permission").orEmpty().ifBlank { AccessPermission.BRANCH_EDITOR.name },
-                branchId = snap.getString("branchId").orEmpty(),
-                branchName = snap.getString("branchName").orEmpty(),
+                isAdminPortal = sessionSnap.getBoolean("isAdminPortal") ?: (snap.getBoolean("isAdminPortal") ?: isAdminPortal),
+                role = sessionSnap.getString("role").orEmpty().ifBlank { snap.getString("role").orEmpty().ifBlank { UserRole.EMPLOYEE.name } },
+                permission = sessionSnap.getString("permission").orEmpty().ifBlank { snap.getString("permission").orEmpty().ifBlank { AccessPermission.BRANCH_EDITOR.name } },
+                branchId = sessionSnap.getString("branchId").orEmpty().ifBlank { snap.getString("branchId").orEmpty() },
+                branchName = sessionSnap.getString("branchName").orEmpty().ifBlank { snap.getString("branchName").orEmpty() },
                 passwordHash = storedHash,
                 enabled = true,
-                orgName = snap.getString("orgName").orEmpty(),
-                apkDownloadUrl = safeApk
+                orgName = sessionSnap.getString("orgName").orEmpty().ifBlank { snap.getString("orgName").orEmpty() },
+                apkDownloadUrl = finalApk,
+                channelId = channelId,
+                sessionKey = sessionKey
             )
             upsertIdentity(context, identity)
-            if (safeApk.isNotEmpty()) saveApkDownloadUrl(context, safeApk)
+            if (finalApk.isNotEmpty()) saveApkDownloadUrl(context, finalApk)
             identity
+        }
+    }
+
+    /**
+     * Re-checks whether an active credential-bound session is still enabled in Cloud Firestore.
+     * Returns true if valid (or unreachable offline), false ONLY if explicitly revoked/deleted.
+     */
+    suspend fun isRemoteSessionStillActive(
+        databaseId: String,
+        sessionKey: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (sessionKey.length != 64) return@withContext true
+        try {
+            val db = FirebaseFirestore.getInstance(databaseId)
+            val snap = db.collection("deviceSessions").document(sessionKey).get().await()
+            snap.exists() && (snap.getBoolean("enabled") ?: false) && snap.getString("channelId").orEmpty().length == 64
+        } catch (_: Exception) {
+            true
         }
     }
 
@@ -342,6 +391,8 @@ object LoginDirectoryCache {
                     put("enabled", e.enabled)
                     put("orgName", e.orgName)
                     put("apkDownloadUrl", e.apkDownloadUrl)
+                    put("channelId", e.channelId)
+                    put("sessionKey", e.sessionKey)
                 }
             )
         }
@@ -371,7 +422,9 @@ object LoginDirectoryCache {
                             passwordHash = o.optString("passwordHash"),
                             enabled = o.optBoolean("enabled", true),
                             orgName = o.optString("orgName"),
-                            apkDownloadUrl = o.optString("apkDownloadUrl")
+                            apkDownloadUrl = o.optString("apkDownloadUrl"),
+                            channelId = o.optString("channelId"),
+                            sessionKey = o.optString("sessionKey")
                         )
                     )
                 }
